@@ -59,7 +59,9 @@ internal fun MainActivity.updateThreadTitleDescription() {
  *  on first send or first model pick; < backs out with zero trace. */
 internal fun MainActivity.openDraft() {
     setThreadTitleExpanded(false)
+    leaveForDictation()
     activeSessionId = null
+    syncDictation()
     draftOpen = true
     pingServer()
     syncNavForThread()
@@ -100,10 +102,10 @@ internal fun MainActivity.openDraft() {
 internal fun MainActivity.renderDraft() {
     val draftBackend = prefs.defaultBackend()
     val model = prefs.defaultModel(draftBackend).ifBlank { ChatStore.defaultModel() }
-    threadTitle.text = "new chat"
+    threadTitle.text = if (Incognito.draft) "${Incognito.MARK} new incognito chat" else "new chat"
     updateThreadTitleDescription()
     paintModelChip(draftBackend, model)
-    val html = ChatMarkdown.threadHtml("new chat", model, emptyList(), LinkToken.forUrl(this@renderDraft, prefs), dark = isDark())
+    val html = ChatMarkdown.threadHtml(if (Incognito.draft) "new incognito chat" else "new chat", model, emptyList(), LinkToken.forUrl(this@renderDraft, prefs), dark = isDark())
     if (html == lastThreadHtml) return
     lastThreadHtml = html
     threadPageLoaded = false
@@ -122,6 +124,7 @@ internal fun MainActivity.ensureDraftSession(model: String? = null): String {
     val stagedQuotes = quotes.map { it.copy() }
     val cfg = newChatConfig()
     val s = chatStore.create(cfg.backend, model ?: cfg.model)
+    applyDraftIncognito(s.id)
     draftOpen = false
     openThread(s.id)
     if (typed.isNotEmpty()) {
@@ -141,7 +144,7 @@ internal fun MainActivity.openThread(id: String) {
     if (chatStore.get(id) == null) return
     catchUpBackground(id)
     pullReset()
-    stopDictation()
+    leaveForDictation()
     if (activeSessionId != id) {
         setThreadTitleExpanded(false)
         replyVoice.stop()
@@ -152,6 +155,7 @@ internal fun MainActivity.openThread(id: String) {
     editingTurn = null
     editingStashByTurn.clear()
     activeSessionId = id
+    syncDictation()
     pingServer()
     // One session = one chat: opening any other chat strips a stray live
     // placeholder left from the buggy era (frozen records are kept); the
@@ -251,7 +255,7 @@ internal fun MainActivity.closeThread() {
     pullReset()
     val id = activeSessionId
     setThreadTitleExpanded(false)
-    stopDictation()
+    leaveForDictation()
     replyVoice.stop()
     editingTurn = null
     editingStashByTurn.clear()
@@ -269,6 +273,7 @@ internal fun MainActivity.closeThread() {
     }
     stopStream()
     activeSessionId = null
+    syncDictation()
     pingServer()
     openAnchor = null
     openRestore = null
@@ -433,6 +438,7 @@ internal fun MainActivity.renderThread(id: String, scroll: Boolean = true) {
     refreshContext(id, s.model, totals = freshContext)
     chatStore.markRead(id)
     renderBell()
+    workerCards.watch(id)
     val liveNow = try { chatStore.liveTurns(id).map { it.first }.toSet() } catch (_: Exception) { emptySet() }
     unknownSurfaced[id]?.retainAll(liveNow)
     val staleTurns = chatStore.sweepStalePlaceholders(id)
@@ -489,7 +495,7 @@ internal fun MainActivity.renderThread(id: String, scroll: Boolean = true) {
         }
         updateStopBtn()
     }
-    threadTitle.text = s.title
+    threadTitle.text = if (s.incognito) "${Incognito.MARK} ${s.title}" else s.title
     updateThreadTitleDescription()
     paintModelChip(s.backend, s.model)
     if (attachListBtnReady) {
@@ -518,17 +524,19 @@ internal fun MainActivity.renderThread(id: String, scroll: Boolean = true) {
         threadVisible[id] = vis
     }
     val shown = if (s.messages.size > vis) s.messages.takeLast(vis) else s.messages
+    // Continue in…: while the context is being built, or after it failed, a status row (display only, never stored).
+    val shownRows = handoffStatusRow(s)?.let { shown + it } ?: shown
     val liveBoxNow = pendingTurns[id]?.isNotEmpty() == true || checking.contains(id)
     val tokenNow = LinkToken.forUrl(this@renderThread, prefs)
     val darkNow = isDark()
     val doneNow = progressDone[id] ?: emptyList()
     // Live progress changes by the second: only a quiet chat is served from (or stored in) the page cache.
     val cacheable = !liveBoxNow && progressLive[id].isNullOrEmpty()
-    val pageK = if (cacheable) pageKey(id, s, shown, vis, effScroll, keepCssY, anchorIdx, darkNow, tokenNow, doneNow.size) else ""
+    val pageK = if (cacheable) pageKey(id, s, shownRows, vis, effScroll, keepCssY, anchorIdx, darkNow, tokenNow, doneNow.size) else ""
     val buildT0 = android.os.SystemClock.uptimeMillis()
     val cachedHtml = if (cacheable) cachedPage(pageK) else null
     val html = cachedHtml ?: ChatMarkdown.threadHtml(
-        s.title, s.model, shown, tokenNow,
+        s.title, s.model, shownRows, tokenNow,
         progressLive[id], doneNow,
         autoScroll = effScroll,
         keepScrollY = if (effScroll) -1 else keepCssY,

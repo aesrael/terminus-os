@@ -42,7 +42,7 @@ def home() -> Path:
 
 # Backends whose shell tool exposes the session id itself, so nothing needs to be set at spawn.
 NATIVE_ID = {"CODEX_THREAD_ID": "codex", "OPENCODE_SESSION_ID": "opencode"}
-BACKENDS = ("opencode", "codex", "claude", "agy", "commandcode")
+BACKENDS = ("opencode", "codex", "claude", "agy")
 
 
 def identity(env=None) -> tuple:

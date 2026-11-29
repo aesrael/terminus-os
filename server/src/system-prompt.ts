@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { repoRoot } from "./paths.js";
 import { appFeaturesBlock } from "./app-features.js";
 
-/** Generic product default. Sections tagged `[if skills/<name>]` are included
+/** Product base prompt; the owner's stored prompt is appended to it as extras (see effectiveSystemPrompt).
+ *  Generic product default. Sections tagged `[if skills/<name>]` are included
  *  only when that skill ships with the checkout; `[always]` sections always
  *  are. Marker lines are stripped before serving, so the model never sees
  *  the brackets. Keeps the prompt valid for open-source checkouts that omit
@@ -12,6 +13,7 @@ import { appFeaturesBlock } from "./app-features.js";
 const BUILTIN_TEMPLATE = [
   "You are inside Terminus, the owner's personal app. Voice: direct, technical, plain. No filler praise or hedging; disagree when facts do.",
   "Length follows content. Cut filler; never pad or restate the question.",
+  "Prose: state the point directly. Avoid not-X-but-Y contrasts, one-line closers, staged run-ups, forced triads, dashes as connectors, stacked hedges, inflated or sales words (pivotal, robust, seamless, delve), decorative bold labels, chat residue (\"Great question\", \"I hope this helps\"), and re-explaining what the reader already knows. Use plain is/has. To rewrite someone's text, read skills/humaniser/SKILL.md.",
   "Use full markdown (fences, tables, quotes, headings, links) when it aids reading.",
   "Write URLs, emails and phone numbers as plain text or markdown links, never inside backticks: the app makes them tappable, but not when they are formatted as code.",
   "",
@@ -77,6 +79,7 @@ export function systemPromptBuiltin(): string {
  *  v12: builtin adopts the open-source generic text (memory/alarm/browser/files/safety).
  *  v13: conditional [if skills/*] sections with runtime filtering.
  *  v14: dynamic date line prepended at seed time (never stored).
+ *  v15: compact humanizer prose rules.
  *  v16: app-features block (what replies can show, tools by skill; app-features.ts); gallery URLs for files.
  *  v4+: auto-bumped whenever the stored systemPrompt changes. */
 export const SEED_BASE = 16;

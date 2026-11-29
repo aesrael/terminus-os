@@ -53,6 +53,7 @@ class NotificationReplyReceiver : BroadcastReceiver() {
                     title = null, text = text, model = model, turnId = turnId, backend = backend,
                     effort = session.effort.takeIf { it == "low" || it == "medium" || it == "high" },
                     cwd = session.cwd.ifBlank { null },
+                    client = SentTurnSync.clientId(ctx),
                 )
                 ok.sessionID?.takeIf { it.isNotBlank() && it != session.remoteId }?.let { store.setRemoteId(chatId, it) }
                 if (notify) ChatNotify.notifyReplyState(ctx, chatId, session.title, "Sent: $text")

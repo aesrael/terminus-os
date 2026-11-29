@@ -113,6 +113,17 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 See [`server/README.md`](server/README.md) for every route, option and environment variable.
 
+## Web app
+
+The app in `web/` is a web version of the phone app for desktop browsers and phones, served at the server root (`http://127.0.0.1:9009/`). Its chat threads are drawn by the Android app's own renderer, which the server runs from `.run/webrender`, so build that first:
+
+```sh
+tools/build-webrender.sh          # needs Java 17 and the Android SDK; android/build-local.sh runs it too
+cd web && npm install && npm run build
+```
+
+Sign in with the server token. Over plain HTTP, sign in only from this machine or a private, encrypted network. Notifications and location sharing are off until switched on in the web app's settings, and they work only while the app is open in a tab. Alarms and the phone browser stay Android only.
+
 ## Using it on the go
 
 Away from your Wi-Fi, your phone needs a route to the server. The simplest is [Tailscale](https://tailscale.com), a private network for your own devices:
@@ -120,6 +131,8 @@ Away from your Wi-Fi, your phone needs a route to the server. The simplest is [T
 1. Install Tailscale on the Mac and on the phone, and sign in to the same account.
 2. Start the server as usual. When Tailscale is running it also listens on the Mac's Tailscale address, with no extra setting.
 3. In the app, set the server URL to `http://<mac-tailscale-ip>:9009` (the address shown in the Tailscale app, or `tailscale ip -4`).
+
+To install the web app on a phone you need HTTPS, which `tailscale serve 9009` provides.
 
 Any other VPN or tunnel works the same way, as long as your phone can reach port 9009. Do not expose the server to the public internet.
 
@@ -149,6 +162,7 @@ Terminus ships with these:
 | `agentbook` | Per-chat working memory that survives compaction |
 | `chat-goals` | Set an objective and keep going until it is done |
 | `inbox` | Deliver results into the app from scripts and jobs |
+| `delegate` | Hand a bounded task to a cheaper background worker and get its summary back |
 | `location` | Your phone's location, distances and map cards |
 
 To add your own, create `skills/<name>/SKILL.md` with a name and description in its frontmatter, then preview and publish:
@@ -172,6 +186,7 @@ bash tools/sync.sh
 | --- | --- |
 | `android/` | The Android app |
 | `server/` | The Terminus server: chat proxy, inbox, gallery, notes and browser automation |
+| `web/` | The web app, served at the server root |
 | `skills/` | Agent skills and their helpers |
 | `tools/` | Shared utilities |
 | `tools/sync.sh` | Publishes managed skills to local agent directories |

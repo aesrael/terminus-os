@@ -24,12 +24,12 @@ const GATED = [
   ["POST", "/api/link-token"], ["POST", "/api/approvals/request"], ["POST", "/api/approvals/decide"],
   ["GET", "/api/pb/stream"], ["POST", "/api/pb/reply"], ["POST", "/api/pb/cmd"], ["GET", "/api/pb/status"],
   ["GET", "/api/backends"], ["GET", "/api/models"], ["GET", "/api/commands"], ["GET", "/api/sessions"],
-  ["GET", "/api/bindings"], ["GET", "/api/defaults"], ["POST", "/api/defaults"], ["POST", "/api/chat"],
+  ["GET", "/api/bindings"], ["GET", "/api/defaults"], ["POST", "/api/defaults"], ["POST", "/api/chat"], ["GET", "/api/sent-turns"], ["GET", "/api/web-turns"],
   ["GET", "/api/stream"], ["POST", "/api/inbox"], ["GET", "/api/inbox"], ["GET", "/api/unread"],
-  ["GET", "/api/streams"], ["GET", "/api/wake"], ["GET", "/api/location"], ["POST", "/api/location/reply"],
+  ["GET", "/api/render/frame"], ["POST", "/api/render"], ["GET", "/api/streams"], ["GET", "/api/delegate/dlg-20260101-010101-0001"], ["GET", "/api/wake"], ["GET", "/api/location"], ["POST", "/api/location/reply"],
   ["POST", "/api/listen"], ["POST", "/api/listen/stop"], ["GET", "/api/busy"], ["POST", "/api/stop"],
   ["GET", "/api/title"], ["POST", "/api/title"], ["POST", "/api/compact"], ["GET", "/api/context"],
-  ["POST", "/api/session-delete"], ["POST", "/api/fork"], ["POST", "/api/steer"], ["POST", "/api/queued-cancel"],
+  ["POST", "/api/session-delete"], ["POST", "/api/fork"], ["POST", "/api/handoff/context"], ["POST", "/api/steer"], ["POST", "/api/queued-cancel"],
   ["POST", "/api/backend-fork"], ["POST", "/api/backend-command"], ["POST", "/api/goals/arm"],
   ["POST", "/api/goals/pause"], ["POST", "/api/goals/resume"], ["POST", "/api/goals/remove"],
   ["GET", "/api/goals"], ["GET", "/api/background"], ["POST", "/api/background/stop"], ["GET", "/api/progress"],
@@ -80,7 +80,7 @@ before(async () => {
 
 after(() => {
   child?.kill("SIGTERM");
-  if (home) rmSync(home, { recursive: true, force: true });
+  if (home) rmSync(home, { maxRetries: 5, retryDelay: 100, recursive: true, force: true });
 });
 
 /** One request. Returns { status, body, headers }, or { aborted: true } when it was still open at the timeout
@@ -144,6 +144,23 @@ test("unknown paths are denied by default, not 404", async () => {
     const res = await call(r[0], r[1], { body: r[0] === "POST" ? {} : undefined });
     assert.equal(res.status, 401, describeRoute(r));
   }
+});
+
+test("the web app shell and its logout are public; nothing else can reach other files", async () => {
+  // PUBLIC: GET / (the app, or the gallery redirect before it is built), its static files (no data in them),
+  // POST /terminus-logout (clears the login cookie), and old /app links redirecting to the root.
+  const shell = await call("GET", "/");
+  assert.ok(shell.status === 200 || shell.status === 302, `GET / -> ${shell.status}`);
+  assert.equal((await call("GET", "/app")).status, 301);
+  for (const path of ["/terminus-logout", "/app/logout"]) {
+    const out = await call("POST", path, { body: {} });
+    assert.equal(out.status, 200, path);
+    assert.match(out.headers.get("set-cookie") ?? "", /headless-token=;.*Max-Age=0/);
+  }
+  const escape = await call("GET", "/assets/..%2f..%2f..%2fserver%2fpackage.json");
+  assert.equal(escape.status, 401, "a path leaving web/dist must fall through to the auth gate");
+  assert.equal((await call("GET", "/missing-root-file.txt")).status, 401, "a root file the app lacks is the server's");
+  assert.equal((await call("POST", "/", { body: {} })).status, 401);
 });
 
 test("a valid token reaches a real handler for every route (not the fall-through 404)", async () => {

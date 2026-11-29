@@ -42,7 +42,8 @@ NOT schedule jobs. A ringing alarm arms on the phone itself, when its `terminus:
 
 ## Scripts
 
-- `add --name <id> (--at "YYYY-MM-DD HH:MM" | --cron "M H DOM MON DOW" | --every 10m|1h|1d) --type remind|exec|agent --payload <text> [--until] [--count] [--chat] [--title] [--priority] [--start-marker] [--retire-on-alert] [--precheck <cmd>] [--state]`
+- `add --name <id> (--at "YYYY-MM-DD HH:MM" | --cron "M H DOM MON DOW" | --every 10m|1h|1d) --type remind|exec|agent --payload <text> [--until] [--count] [--chat] [--title] [--priority] [--start-marker] [--retire-on-alert] [--precheck <cmd>] [--state] [--card '<json>']`
+- `card <name> ['<json>'|--clear]`: show, set or clear a job's rich-card presentation (`{"type":"briefing","title":"Heads up","icon":"bell","accent":"amber"}`; fields in skills/inbox/SKILL.md). Normal deliveries carry it; failure warnings stay plain. Write the job's output as a summary sentence then `### ` sections with bullets so the card has something to group. To make a delivery stand out in the chat list, give the card `"list":"top"` or `"row"` (see skills/inbox/SKILL.md). One run can restyle its own delivery with an output line `CARD={json}`, merged over the job's card (`CARD={"list":"none"}` keeps a quiet run ordinary; `CARD={"priority":"high","accent":"clay"}` for an urgent one).
 - `list`, `remove <name>`, `run-due` (ticker only), `install` (per-minute LaunchAgent). `--adaptive` honors a trailing `NEXT_RUN=YYYY-MM-DD HH:MM`; one-shots retire after firing.
 - Jobs live in `~/.config/terminus/schedule/jobs.json`, never git; results and fire logs stay local.
 
@@ -75,6 +76,8 @@ Push renders exactly what you save, so write for a phone screen:
 
 - Laptop asleep/off = cron sleeps. Needs awake + logged in + network for push (fires still logged).
 - `agent` costs inference per fire; `exec` for dumb polling, `agent` for judgment.
+- Late runs: a cron or `at` job overdue by up to 3 h (`grace_min` per job) still fires, and a reminder says how late it was. Past that it is logged `MISSED` in `fired.log`, skipped, and listed once in a "Scheduler: missed jobs" inbox note. Interval jobs are never late.
+- Liveness: the 9009 server also runs `run-due` every minute and watches `heartbeat.json`; it posts a "Scheduler stalled" inbox alert after 5 min without a finished run. launchd stays as the backup runner.
 
 ## Sealed delivery (agent jobs that must not leak narration)
 `schedule.py add ... --artifact /abs/file-{date}.md [--gate "cmd {file}"] [--receipt-cmd "cmd {file}"]`: the agent writes the artifact; the

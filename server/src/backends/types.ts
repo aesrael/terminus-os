@@ -187,12 +187,19 @@ export interface RemoteSession {
   remoteSessionId: string;
   title?: string;
   updatedAt?: number;
+  preview?: string;
+  /** Gallery path of the newest attached picture (the list tile). */
+  thumb?: string;
 }
 export interface HistoryArgs extends SessionArgs {
   limit?: number;
+  /** Rows as a thread shows them (claude-thread.ts), where the backend can build them. */
+  view?: "thread";
 }
+/** History responses carry this as their ETag, so an unchanged chat is answered without reading it. */
+export interface HistoryVersioned { historyVersion?(args: HistoryArgs): string | null }
 export interface HistoryResult {
-  messages: Array<{ role: string; text: string; at?: number }>;
+  messages: Array<{ role: string; text: string; at?: number; steps?: Array<{ kind: string; label: string; detail: string; at: number }>; files?: string[] }>;
 }
 
 export type EmitBackendEvent = (e: BackendEvent) => void;

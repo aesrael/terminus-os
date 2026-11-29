@@ -13,8 +13,8 @@ POST `http://127.0.0.1:9009/api/inbox` with JSON:
 
 - `job` (required): slug — picks the fallback thread (`schedule:<job>`, or `alerts`).
 - `title`, `body`: text. At least one required.
-- `chat` (optional): exact session/thread id. **When present and valid, the
-  entry lands in that thread instead of the job thread.**
+- `chat` (optional): exact session/thread id. **When present and valid, the entry lands in that thread instead of the job thread.**
+- `card` (optional): rich-card presentation for structured notices. The `body` must still read well as plain markdown: the card is only how the app draws it, never a separate message type. Fields: `type` (slug: `briefing`, `reminder`, `followup`, `delivery`, `travel`, `notice`, `health`, `alert`, or your own), `title`, `summary` (one line; default = the body's first paragraph), `icon` (`bell calendar check alert info clock note sparkle truck plane heart sun shield link`), `accent` (`slate sage amber clay blue plum rose`), `priority` (`low normal high`, display weight only), `actions` (≤ 3 of `{label, url}` with https:// or terminus://, or `{label, prompt}` to prefill the composer). Icon and accent default by type. Body layout the card reads: optional first paragraph = summary, then `### Section` headings with bullets become spaced groups. Unknown values are dropped (server `cards.ts`). Chat-list prominence, until the person reads it: `list` (`top` = filled card above the chat list; `row` = the chat's row drawn as a card, in place; omit for an ordinary row), `hours` (1–168, default 24), `detail` (small second line, default = section counts), `button` (default "Open"). The sender decides; the app names no job. A `priority: high` entry is a needs-you event and its card colours and labels the needs-you banner.
 
 ```sh
 curl -s -X POST -H "Authorization: Bearer $(cat ~/.config/terminus/browser/token)" \

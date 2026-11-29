@@ -49,11 +49,11 @@
  *      v2 has no per-prompt system field. The seed folds into the first
  *      turn of every server-created session; no per-chat state is kept.)
  *
- *  Per-device chat defaults (defaultModel + custom systemPrompt) persist
+ *  Per-device chat defaults (defaultModel + systemPrompt extras) persist
  *  under ./.run/chat-defaults.json (0600, repo-local runtime dir, gitignored).
  *  defaultModel (a "provider/model" id, blank = server default) applies to
- *  NEW opencode sessions lacking a per-chat pick; the custom systemPrompt
- *  replaces the built-in seed for sessions created after save. Values are
+ *  NEW opencode sessions lacking a per-chat pick; the stored systemPrompt
+ *  is appended to the built-in base as owner extras for sessions created after save. Values are
  *  never logged.
  *
  *  chatId → opencode sessionID mappings persist under
@@ -68,7 +68,9 @@ if (typeof (Promise as any).withResolvers === "undefined") {
     return { promise, resolve, reject };
   };
 }
-import { wakeDone } from "./wake.js";
+import { noteSessionChat, withChats } from "./session-chats.js";
+import { wakeDone, wakeTurns } from "./wake.js";
+import { cancelSentTurn, messageEvent, missedTurns, noteSentTurn, sentTurnOf, type Outcome } from "./sent-turns.js";
 import { OpenCode } from "@opencode/client";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
@@ -81,7 +83,7 @@ import { getAdapter, listBackends, parseBackendId } from "./backends/registry.js
 import { isBackendId } from "./backends/types.js";
 import { replySettleOk } from "./reply-gate.js";
 import { BackendError, backendHttpStatus, toPublicError } from "./backends/errors.js";
-import type { BackendId, BackendTurnState } from "./backends/types.js";
+import type { BackendId, BackendTurnState, HistoryVersioned } from "./backends/types.js";
 import { lostTurns } from "./sync-plan.js";
 import { getUsage, noteRow, recordOpencodeTurn, setOpencodeTotals } from "./context-usage.js";
 import { cancelJudge, getGoal, lastTokensFor, noteCompacted, noteGoalSettled, pauseGoal, setChatBusyCheck, setContinuationSender, setJudgeTarget } from "./goals.js";
@@ -89,6 +91,7 @@ import { repoRoot, runDir } from "./paths.js";
 import { skillCommands } from "./backends/claude-commands.js";
 import type { CommandOption } from "./backends/types.js";
 import { SEED_BASE, systemPromptBuiltin } from "./system-prompt.js";
+import { incognitoText } from "./incognito.js";
 import { shutdownTargets } from "./lifecycle.js";
 import { markOwned, readOwned } from "./session-ownership.js";
 import { atomicWriteFile, readBodyText as readBody, sleep, type Json } from "./util.js";
@@ -268,9 +271,12 @@ async function saveDefaults(d: ChatDefaults): Promise<void> {
   await atomicWriteFile(DEFAULTS_FILE, JSON.stringify(d), 0o600);
 }
 
+/** The stored systemPrompt is the owner's extras: it is appended to the product base
+ *  (OPENCODE_SYSTEM_PROMPT or the built-in), never a replacement, so base updates reach every chat. */
 export function effectiveSystemPrompt(defaults: ChatDefaults): string {
-  if (defaults.systemPrompt.trim()) return defaults.systemPrompt;
-  return process.env.OPENCODE_SYSTEM_PROMPT || systemPromptBuiltin();
+  const base = process.env.OPENCODE_SYSTEM_PROMPT || systemPromptBuiltin();
+  const extras = defaults.systemPrompt.trim();
+  return extras ? `${base}\n\n${extras}` : base;
 }
 
 /** opencode loads AGENTS.md into every request, so rules kept there outlive compaction (a seed
@@ -297,8 +303,9 @@ function opencodeSeed(defaults: ChatDefaults): string {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "local time";
     today = `Today is ${day} (${tz}).\n`;
   } catch { /* dateless seed is still usable */ }
-  if (!defaults.systemPrompt.trim() && !process.env.OPENCODE_SYSTEM_PROMPT && appRulesInAgentsMd()) {
-    return today + "This is the Terminus app chat. Its app rules are in AGENTS.md.";
+  if (!process.env.OPENCODE_SYSTEM_PROMPT && appRulesInAgentsMd()) {
+    const extras = defaults.systemPrompt.trim();
+    return today + "This is the Terminus app chat. Its app rules are in AGENTS.md." + (extras ? `\n\n${extras}` : "");
   }
   return today + effectiveSystemPrompt(defaults);
 }
@@ -739,7 +746,7 @@ export async function handleCommands(req: IncomingMessage, res: ServerResponse, 
   }
 }
 
-export type SessionEntry = { id: string; title: string; updatedAt: number; messageCount?: number };
+export type SessionEntry = { id: string; title: string; updatedAt: number; messageCount?: number; preview?: string };
 
 /** Pure: normalize a session.list page (array or {data:[...]}) to
  *  SessionEntry rows. Unknown shapes degrade to [] or row omission. */
@@ -776,10 +783,11 @@ export function mapSessionEntries(raw: unknown): SessionEntry[] {
         : typeof o.message_count === "number" && Number.isFinite(o.message_count)
           ? (o.message_count as number)
           : undefined;
+    // Some adapters include a last-message excerpt in list results. Keep it
+    // only when already present: sessions must remain a single fast list call.
+    const preview = typeof o.preview === "string" ? o.preview.replace(/\s+/g, " ").trim().slice(0, 140) : undefined;
     out.push(
-      mc === undefined
-        ? { id, title, updatedAt }
-        : { id, title, updatedAt, messageCount: Math.floor(mc) },
+      { id, title, updatedAt, ...(mc === undefined ? {} : { messageCount: Math.floor(mc) }), ...(preview ? { preview } : {}) },
     );
   }
   return out;
@@ -816,14 +824,16 @@ export async function handleSessions(req: IncomingMessage, res: ServerResponse, 
     try {
       const adapter = getAdapter(backend);
       const remote = await adapter.listSessions?.({ limit: 200 }) ?? [];
-      json(res, 200, {
-        backend,
-        sessions: remote.map((s) => ({
-          id: s.remoteSessionId,
-          title: s.title ?? "",
-          updatedAt: s.updatedAt ?? 0,
-        })),
-      });
+      const listed = remote.map((s) => ({
+        id: s.remoteSessionId,
+        title: s.title ?? "",
+        updatedAt: s.updatedAt ?? 0,
+        ...(s.preview ? { preview: s.preview } : {}),
+        ...(s.thumb ? { thumb: s.thumb } : {}),
+      }));
+      loadPersistedResults();
+      // Codex's own preview is the chat's opening message; the last reply says more.
+      json(res, 200, { backend, sessions: withChats(listed, turnResults.values(), backend === "codex") });
     } catch (e) {
       const { status, body } = backendErrorBody(e, backend, "listSessions");
       json(res, status, body);
@@ -1082,6 +1092,7 @@ function recordTurnResult(
   sessionID?: string,
 ): void {
   turnResults.set(key, r);
+  if (sessionID) noteSessionChat(sessionID, r.chatId);
   recordOpencodeTurn(r.chatId, r.messageID);
   const started = pendingByChat.get(r.chatId)?.find((p) => p.turnId === r.turnId);
   if (started) console.log(`turn settled chat=${r.chatId} turn=${r.turnId} ms=${Date.now() - started.at}`);
@@ -1290,6 +1301,25 @@ const RESULT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const RESULT_CAP = 1000;
 const RESULTS_FILE = join(RUN_DIR, "turn-results.json");
 
+/** Tells every stream open on a chat about a message. Imported late, as turn-runtime is everywhere here. */
+function announce(chatId: string, data: string): void {
+  void import("./turn-runtime.js").then((m) => m.emitChat(chatId, "message", data)).catch(() => undefined);
+}
+
+/** How a turn stands, for another client's copy of it (sent-turns.ts). */
+export function turnOutcome(chatId: string, turnId: string, host: string): Outcome {
+  loadPersistedResults();
+  const r = turnResults.get(turnKey(chatId, turnId));
+  if (r) {
+    return {
+      state: "done", doneAt: r.at,
+      ...(r.error ? { error: r.error } : { reply: mapGalleryUrlsForHost(r.text, host) }),
+      ...(r.messageID ? { messageID: r.messageID } : {}),
+    };
+  }
+  return { state: pendingByChat.get(chatId)?.some((p) => p.turnId === turnId) ? "running" : "none" };
+}
+
 function turnKey(chatId: string, turnId: string): string {
   return `${chatId}:${turnId}`;
 }
@@ -1361,17 +1391,30 @@ async function withChatSetupLock<T>(chatId: string, work: () => Promise<T>): Pro
  *  (no per-chat clobber, no invisible queue). chatId is only the
  *  stream/progress correlation key for the local thread. */
 export async function handleChat(req: IncomingMessage, res: ServerResponse, json: Json) {
-  let body: { chatId?: unknown; sessionID?: unknown; title?: unknown; text?: unknown; model?: unknown; files?: unknown; turnId?: unknown; backend?: unknown; effort?: unknown; cwd?: unknown; nativeCommandName?: unknown; steer?: unknown; steerRequired?: unknown };
+  let body: { chatId?: unknown; sessionID?: unknown; title?: unknown; text?: unknown; model?: unknown; files?: unknown; turnId?: unknown; backend?: unknown; effort?: unknown; cwd?: unknown; nativeCommandName?: unknown; steer?: unknown; steerRequired?: unknown; incognito?: unknown; origin?: unknown; client?: unknown };
   try {
     body = JSON.parse(await readBody(req, 25_000_000));
   } catch {
     json(res, 400, { error: "invalid json" });
     return;
   }
+  // An accepted message is announced to the other clients (sent-turns.ts).
+  const send = json;
+  json = (r, status, out) => {
+    // The sender's answer goes first: nothing here may slow a send.
+    send(r, status, out);
+    const turn = status < 300 ? sentTurnOf(body as Record<string, unknown>, (out ?? {}) as Record<string, unknown>, Date.now()) : null;
+    if (turn) {
+      noteSentTurn(turn);
+      announce(turn.chatId, messageEvent(turn));
+      wakeTurns(turn.client);
+    }
+  };
   const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
   const givenRaw = typeof body.sessionID === "string" ? body.sessionID.trim() : "";
   const given = cleanSessionID(givenRaw);
-  const text = typeof body.text === "string" ? body.text : "";
+  // Incognito chats: the agent is told, every turn, to keep nothing (incognito.ts). The app deletes the chat.
+  const text = incognitoText(typeof body.text === "string" ? body.text : "", body.incognito === true, body.nativeCommandName !== undefined);
   const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 80) : undefined;
   const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
   const turnId = cleanTurnId(body.turnId) ?? newTurnId();
@@ -2292,7 +2335,7 @@ function msgIdOf(m: ListedMsg): string | undefined {
  *  where the task's client may be in a broken state). Pass explicit types:
  *  omitting `type` returns assistant-only rows, which silently drops user
  *  turns (and would blind the landed-check below). */
-async function messageListOnce(sessionID: string, limit: number, type?: string): Promise<ListedMsg[]> {
+export async function messageListOnce(sessionID: string, limit: number, type?: string): Promise<ListedMsg[]> {
   const client = makeClient();
   const listed = (await client.message.list({
     sessionID,
@@ -2518,12 +2561,7 @@ export async function handleTitleSet(req: IncomingMessage, res: ServerResponse, 
     json(res, 400, { error: "invalid json" });
     return;
   }
-  const chk = needSessionID(body as Record<string, unknown>);
   const title = typeof body.title === "string" ? body.title.trim().slice(0, 120) : "";
-  if (chk.ok !== true || !title) {
-    json(res, 400, { error: "bad sessionID or blank title" });
-    return;
-  }
   const chatId = typeof body.chatId === "string" ? body.chatId.trim() : "";
   let backend: BackendId = "opencode";
   if (body.backend !== undefined) {
@@ -2535,6 +2573,12 @@ export async function handleTitleSet(req: IncomingMessage, res: ServerResponse, 
       }
       throw e;
     }
+  }
+  // Only opencode ids look like ses_…; claude/codex ids are uuids. The adapter validates its own format.
+  const chk = backend === "opencode" ? needSessionID(body as Record<string, unknown>) : otherSessionID(body.sessionID);
+  if (chk.ok !== true || !title) {
+    json(res, 400, { error: "bad sessionID or blank title" });
+    return;
   }
   if (backend !== "opencode") {
     if (!chatId || !isChatId(chatId)) {
@@ -2903,6 +2947,10 @@ export async function handleQueuedCancel(req: IncomingMessage, res: ServerRespon
   const { getAdapter } = await import("./backends/registry.js");
   const { abortQueuedBackendTurn } = await import("./turn-runtime.js");
   const cancelled = await abortQueuedBackendTurn(getAdapter(backend), chatId, turnId);
+  if (cancelled && cancelSentTurn(chatId, turnId)) {
+    announce(chatId, JSON.stringify({ turnId, cancelled: true }));
+    wakeTurns();
+  }
   json(res, 200, { ok: true, cancelled, backend });
 }
 /** POST /api/compact {sessionID} — summarize the opencode session into a
@@ -3164,8 +3212,41 @@ export interface HistoryMsg {
 }
 
 const HISTORY_CAP = 200;
+const HISTORY_MAX = 5000;
 
-export function historyFromMessages(data: ListedMsg[]): HistoryMsg[] {
+/** How many of the newest rows ?limit= asks for. */
+export function historyLimit(raw: string | null): number {
+  const n = Math.floor(Number(raw));
+  return Number.isFinite(n) && n > HISTORY_CAP ? Math.min(n, HISTORY_MAX) : HISTORY_CAP;
+}
+
+export type MessagePage = { data?: ListedMsg[]; cursor?: { next?: string } };
+/** OpenCode hands out at most this many messages a call. */
+const OPENCODE_PAGE = 200;
+
+/** The newest `want` messages of one type, newest first, following the cursor past the first page. The usual
+ *  request is still one call. `more` when the session holds older ones. */
+export async function newestMessages(
+  list: (query: Record<string, unknown>) => Promise<MessagePage>, sessionID: string, want: number, type: string,
+): Promise<{ data: ListedMsg[]; more: boolean }> {
+  const data: ListedMsg[] = [];
+  let cursor = "";
+  for (;;) {
+    const limit = Math.min(want - data.length, OPENCODE_PAGE);
+    // A cursor carries the order with it; the two can't be sent together.
+    const page = await list({ sessionID, limit, type, ...(cursor ? { cursor } : { order: "desc" }) });
+    const got = page.data ?? [];
+    data.push(...got);
+    cursor = got.length >= limit ? page.cursor?.next ?? "" : "";
+    if (!cursor || data.length >= want) return { data, more: !!cursor };
+  }
+}
+
+/** The newest `limit` rows, and `more` when there are older ones: ask the source for one extra to know. */
+export const newestRows = <T>(rows: T[], limit: number): { messages: T[]; more: boolean } =>
+  ({ messages: rows.slice(-limit), more: rows.length > limit });
+
+export function historyFromMessages(data: ListedMsg[], cap = HISTORY_CAP): HistoryMsg[] {
   const chrono = [...data].sort((a, b) => (a?.time?.created ?? 0) - (b?.time?.created ?? 0));
   const out: HistoryMsg[] = [];
   for (const m of chrono) {
@@ -3185,13 +3266,29 @@ export function historyFromMessages(data: ListedMsg[]): HistoryMsg[] {
     if (!text) continue;
     out.push({ role: m.type as string, text, ts: m?.time?.created ?? 0 });
   }
-  return out.slice(-HISTORY_CAP);
+  return out.slice(-cap);
+}
+
+/** A restart may change how rows are built, so it makes every ETag stale. */
+const HISTORY_BOOT = Date.now().toString(36);
+
+/** Names this version of a chat's history and answers 304 when the client already holds it. */
+export function sameHistory(req: IncomingMessage, res: ServerResponse, version: string): boolean {
+  const etag = `W/"${HISTORY_BOOT}-${version}"`;
+  res.setHeader("ETag", etag);
+  res.setHeader("Cache-Control", "no-store");
+  if (req.headers["if-none-match"] !== etag) return false;
+  res.writeHead(304);
+  res.end();
+  return true;
 }
 
 export async function handleHistory(req: IncomingMessage, res: ServerResponse, json: Json) {
   let sessionID = "";
+  let limit = HISTORY_CAP;
   try {
     const q = new URL(req.url || "", "http://x").searchParams;
+    limit = historyLimit(q.get("limit"));
     const raw = q.get("backend")?.trim();
     if (raw && raw !== "opencode") {
       // Non-opencode: ids are backend-native, so the adapter validates them.
@@ -3200,8 +3297,15 @@ export async function handleHistory(req: IncomingMessage, res: ServerResponse, j
       const { backendErrorBody } = await import("./turn-runtime.js");
       try {
         const id = (q.get("sessionID") ?? "").trim().slice(0, 200);
-        const h = await getAdapter(backend).history?.({ chatId: "", remoteSessionId: id, limit: HISTORY_CAP });
-        json(res, 200, { messages: (h?.messages ?? []).map((m) => ({ role: m.role, text: m.text, ts: m.at ?? 0 })) });
+        const view = q.get("view") === "thread" ? "thread" : undefined;
+        const adapter = getAdapter(backend);
+        const args = { chatId: "", remoteSessionId: id, limit: limit + 1, view } as const;
+        // Taken before reading: a chat that changes meanwhile is only fetched once more.
+        const version = (adapter as typeof adapter & HistoryVersioned).historyVersion?.(args);
+        if (version && sameHistory(req, res, `${version}.${limit}`)) return;
+        const h = await adapter.history?.(args);
+        const rows = (h?.messages ?? []).map((m) => ({ role: m.role, text: m.text, ts: m.at ?? 0, ...(m.steps ? { steps: m.steps } : {}), ...(m.files ? { files: m.files } : {}) }));
+        json(res, 200, newestRows(rows, limit));
       } catch (e) {
         const { status, body } = backendErrorBody(e, backend, "history");
         json(res, status, body);
@@ -3223,18 +3327,21 @@ export async function handleHistory(req: IncomingMessage, res: ServerResponse, j
   try {
     // One call per role: the filter takes a single type, and omitting it
     // returns assistant-only rows (user turns would silently vanish).
+    const client = makeClient();
+    const list = (query: Record<string, unknown>) => client.message.list(query as Parameters<typeof client.message.list>[0]) as Promise<MessagePage>;
     const [users, assistants] = await Promise.all([
-      messageListOnce(sessionID, HISTORY_CAP, "user"),
-      messageListOnce(sessionID, HISTORY_CAP, "assistant"),
+      newestMessages(list, sessionID, limit, "user"),
+      newestMessages(list, sessionID, limit, "assistant"),
     ]);
     const seen = new Set<string>();
-    const merged = [...users, ...assistants].filter((m) => {
+    const merged = [...users.data, ...assistants.data].filter((m) => {
       const id = String(m?.id ?? "");
       if (id && seen.has(id)) return false;
       if (id) seen.add(id);
       return true;
     });
-    json(res, 200, { messages: historyFromMessages(merged) });
+    const page = newestRows(historyFromMessages(merged, limit + 1), limit);
+    json(res, 200, { messages: page.messages, more: page.more || users.more || assistants.more });
   } catch (e) {
     if (/not found/i.test(String(e).slice(0, 200))) {
       json(res, 404, { error: "no session" });
@@ -4530,6 +4637,9 @@ export async function handleStream(req: IncomingMessage, res: ServerResponse) {
     try { unlistenFlush(); } catch { /* ignore */ }
     return;
   }
+  // Messages this connection missed, ahead of the dones that answer them.
+  const floor = sinceGiven ? sinceMs : Date.now() - DONE_REPLAY_WINDOW_MS;
+  for (const t of missedTurns(chatId, floor, (c, id) => turnOutcome(c, id, String(req.headers.host || "127.0.0.1:9009")))) send("message", messageEvent(t));
   if (feedOpencode()) void runEvents();
   void safety();
 }

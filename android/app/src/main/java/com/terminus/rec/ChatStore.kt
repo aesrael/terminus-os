@@ -31,7 +31,10 @@ data class ChatMessage(
      *  under "send failed" in the same bubble. Empty = harness-side. */
     val failError: String = "",
     /** User ended voice dictation with the spoken send command. */
-    val voiceSendCommand: Boolean = false
+    val voiceSendCommand: Boolean = false,
+    /** Rich-card presentation (JSON, see RichCard.kt) from a structured sender; blank = an ordinary message.
+     *  Display only: `text` stays the full readable message for backends, exports and sync. */
+    val card: String = "",
 )
 
 /** Every attachment on a row, first then the rest, in send order. */
@@ -211,6 +214,13 @@ data class ChatSession(    val id: String,
     /** True once a human (or fork/import) names the chat: the server title
      *  sync then leaves it alone. Auto names (first line, 📎) stay synced. */
     var titleLocked: Boolean = false,
+    /** Incognito: deleted here and on its backend when Terminus closes, and every turn tells the agent to keep
+     *  nothing (server incognito.ts). See MainIncognito.kt. */
+    var incognito: Boolean = false,
+    /** Continue in…: the chat this one was continued from (blank = not a hand-off), and why setting up its
+     *  context failed before the seed turn could be sent (blank = no failure). See Handoff.kt. */
+    var handoffFrom: String = "",
+    var handoffError: String = "",
     /** Why this chat is waiting on the person (browser hand-off, approval, failed run), blank = nothing.
      *  Set by code from a kind:"event" inbox entry or a local hand-off, never by the AI. Cleared when the chat
      *  opens. Counts only while needsYouUntil is in the future (see needsYouTtlMs). */
@@ -262,7 +272,7 @@ class ChatStore(ctx: Context) {
 
     /** The live model, loading from disk exactly once per process. */
     private fun cache(): MutableList<ChatSession> = synchronized(lock) {
-        val c = Shared.cache ?: readAllFromDisk().toMutableList().also { Shared.cache = it }
+        val c = Shared.cache ?: readAllFromDisk().toMutableList().also { Shared.cache = it; syncIncognitoIds(it) }
         if (c.isNotEmpty()) Shared.seenNonEmpty = true
         c
     }
@@ -279,6 +289,7 @@ class ChatStore(ctx: Context) {
      *  of delta fragments, collapse into one write). */
     private fun scheduleWrite(): Unit {
         synchronized(lock) {
+            Shared.cache?.let { syncIncognitoIds(it) }
             Shared.dirty = true
             if (Shared.pendingWrite != null) return
             val task = Runnable {
@@ -611,6 +622,12 @@ class ChatStore(ctx: Context) {
     private fun isLive(m: ChatMessage): Boolean =
         m.role == "assistant" && m.turnId.isNotBlank() && !m.settled
 
+    /** Turn ids of every live placeholder standing in this chat (sync uses it
+     *  to re-check rows the server already closed out). */
+    fun liveTurnIds(id: String): List<String> = synchronized(lock) {
+        cache().firstOrNull { it.id == id }?.messages?.filter { isLive(it) }?.map { it.turnId }?.distinct() ?: emptyList()
+    }
+
     /** Overwrite the standing live placeholder (delta buffering owns the
      *  accumulation; the store is persisted throttled, not per fragment).
      *  Returns false when no placeholder for this turn stands. */
@@ -927,6 +944,26 @@ class ChatStore(ctx: Context) {
         scheduleWrite()
     }
 
+    /** A message sent from the web app, with whatever reply it has so far (SentTurns.kt). True when it
+     *  changed anything. A reply arriving this way counts as unread, as a settled one does. */
+    internal fun applySentTurn(id: String, t: SentTurn, followed: Boolean): Boolean = synchronized(lock) {
+        val s = cache().firstOrNull { it.id == id } ?: return false
+        val replied = { s.messages.any { it.turnId == t.turnId && it.role != "user" && it.settled } }
+        val had = replied()
+        val merged = mergeSentTurn(s.messages.toList(), t, followed) ?: return false
+        s.messages.clear()
+        s.messages.addAll(merged)
+        s.updatedAt = maxOf(if (s.messages.size <= 2) 0L else s.updatedAt, t.doneAt, t.at)
+        if (!had && replied()) s.unread += 1
+        if (s.remoteId.isBlank() && t.sessionID.isNotBlank() && s.backend == Prefs.cannonBackend(t.backend)) {
+            s.remoteId = t.sessionID.take(200)
+            s.remoteIdsByBackend[s.backend] = s.remoteId
+        }
+        if (s.title == "new chat" && t.text.isNotBlank()) s.title = autoTitle(t.text)
+        scheduleWrite()
+        true
+    }
+
     /** The persisted user row that opened this turn (wire text incl. quote
      *  prefix + attachment path). Survives process death, unlike the memory
      *  stash — retry recovers inputs from here. */
@@ -1050,6 +1087,34 @@ class ChatStore(ctx: Context) {
         s.updatedAt = System.currentTimeMillis()
         scheduleWrite()
     }
+
+    fun setHandoff(id: String, from: String, error: String = "") = synchronized(lock) {
+        cache().firstOrNull { it.id == id }?.let { it.handoffFrom = from; it.handoffError = error }
+        scheduleWrite()
+    }
+
+    fun setHandoffError(id: String, error: String) = synchronized(lock) {
+        cache().firstOrNull { it.id == id }?.handoffError = error
+        scheduleWrite()
+    }
+
+    fun setIncognito(id: String, on: Boolean) = synchronized(lock) {
+        cache().firstOrNull { it.id == id }?.incognito = on
+        scheduleWrite()
+    }
+
+    /** Incognito chats: id → every backend session it was bound to (backend → remote id), for the server delete. */
+    data class IncognitoChat(val id: String, val backend: String, val remotes: Map<String, String>)
+
+    fun incognitoChats(): List<IncognitoChat> = synchronized(lock) {
+        cache().filter { it.incognito }.map { s ->
+            val remotes = s.remoteIdsByBackend.filterValues { it.isNotBlank() }.toMutableMap()
+            if (s.remoteId.isNotBlank()) remotes[s.backend] = s.remoteId
+            IncognitoChat(s.id, s.backend, remotes.toMap())
+        }
+    }
+
+    fun isIncognito(id: String): Boolean = synchronized(lock) { cache().firstOrNull { it.id == id }?.incognito == true }
 
     fun setPinned(id: String, pinned: Boolean) = synchronized(lock) {
         val all = cache()
@@ -1330,6 +1395,9 @@ class ChatStore(ctx: Context) {
             remoteId = remote,
             remoteIdsByBackend = byBackend,
             titleLocked = o.optBoolean("titleLocked", false),
+            incognito = o.optBoolean("incognito", false),
+            handoffFrom = o.optString("handoffFrom", ""),
+            handoffError = o.optString("handoffError", ""),
             needsYou = o.optString("needsYou", ""),
             needsYouUntil = o.optLong("needsYouUntil", 0L),
             messages = msgs
@@ -1362,7 +1430,8 @@ class ChatStore(ctx: Context) {
             settled = (if (m.has("settled")) m.optBoolean("settled", true) else text != "…") ||
                 (role == "assistant" && turn.isBlank() && text.isNotBlank() && text != "…"),
             sendFailed = m.optBoolean("sendFailed", false),
-            voiceSendCommand = m.optBoolean("voiceSendCommand", false)
+            voiceSendCommand = m.optBoolean("voiceSendCommand", false),
+            card = m.optString("card", "")
         )
     }
 
@@ -1382,7 +1451,8 @@ class ChatStore(ctx: Context) {
                 .put("files", org.json.JSONArray(it.changedFiles))
                 .put("settled", it.settled)
                 .put("sendFailed", it.sendFailed)
-                .put("voiceSendCommand", it.voiceSendCommand))
+                .put("voiceSendCommand", it.voiceSendCommand)
+                .apply { if (it.card.isNotBlank()) put("card", it.card) })
         }
         return JSONObject()
             .put("id", s.id)
@@ -1399,12 +1469,24 @@ class ChatStore(ctx: Context) {
             .put("remote", s.remoteId)
             .put("remoteByBackend", JSONObject(s.remoteIdsByBackend as Map<*, *>))
             .put("titleLocked", s.titleLocked)
+            .put("incognito", s.incognito)
+            .put("handoffFrom", s.handoffFrom)
+            .put("handoffError", s.handoffError)
             .put("needsYou", s.needsYou)
             .put("needsYouUntil", s.needsYouUntil)
             .put("messages", arr)
     }
 
     companion object {
+        /** Ids of incognito chats, readable from any thread (OpencodeApi.postChat flags their turns). */
+        val incognitoIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        private fun syncIncognitoIds(all: List<ChatSession>) {
+            val now = all.filter { it.incognito }.map { it.id }.toSet()
+            incognitoIds.retainAll(now)
+            incognitoIds.addAll(now)
+        }
+
         /** Sentinel for “use backend default”; never displayed as a model. */
         fun defaultModel() = "default"
 

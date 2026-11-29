@@ -198,3 +198,22 @@ describe("claudeLine: background jobs", () => {
     }
   });
 });
+
+it("messages folded into a running Claude turn each get the reply written for them", async () => {
+  const { steeredReplies } = await import("../dist/backends/claude.js");
+  const line = (o) => JSON.stringify(o);
+  const say = (text) => line({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  const raw = [
+    line({ type: "user", message: { content: "Plan the garden shed" } }),
+    say("Looking at the plans."),
+    line({ type: "user", message: { content: [{ type: "tool_result", content: "done" }] } }),
+    say("The shed fits by the fence."),
+    line({ type: "user", message: { content: "And the paint colour?" } }),
+    say("Checking the samples."),
+    line({ type: "attachment", attachment: { type: "queued_command", prompt: "Also the roof felt" } }),
+    say("Sage green, and felt from the hardware shop."),
+  ].join("\n");
+  assert.deepEqual(steeredReplies(raw, ["And the paint colour?", "Also the roof felt"], "Sage green, and felt from the hardware shop."),
+    ["The shed fits by the fence.", "", "Sage green, and felt from the hardware shop."]);
+  assert.equal(steeredReplies(raw, ["Never sent"], "x"), null);
+});

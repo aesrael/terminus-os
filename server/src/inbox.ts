@@ -20,6 +20,7 @@ import { readFile, mkdir, readdir, appendFile, chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { cleanKind, cleanPriority, type InboxKind, type InboxPriority } from "./origin.js";
+import { cleanCard, type Card } from "./cards.js";
 
 export type { Json } from "./util.js";
 
@@ -29,6 +30,8 @@ export type { Json } from "./util.js";
 export type InboxEntry = {
   job: string; title: string; body: string; at: number; chat?: string;
   kind?: InboxKind; priority?: InboxPriority;
+  /** Optional presentation (cards.ts); the body stays plain markdown either way. */
+  card?: Card;
 };
 
 function withFlags(entry: InboxEntry, kind: unknown, priority: unknown): InboxEntry {
@@ -110,6 +113,8 @@ async function readJobFile(job: string): Promise<InboxEntry[]> {
         const clean: InboxEntry = withFlags(
           { job, title: e.title.slice(0, 200), body: clipBody(e.body), at: e.at }, e.kind, e.priority);
         if (typeof e.chat === "string" && isChatId(e.chat)) clean.chat = e.chat;
+        const card = cleanCard(e.card, e.title);
+        if (card) clean.card = card;
         out.push(clean);
       }
     } catch {
@@ -173,7 +178,7 @@ export function broadcastInbox(entry: InboxEntry): void {
  *  HTTP path, no request involved. Returns the entry or null when empty. */
 export async function appendInbox(
   job: string, title: string, body: string, chat?: string,
-  flags?: { kind?: InboxKind; priority?: InboxPriority },
+  flags?: { kind?: InboxKind; priority?: InboxPriority; card?: unknown },
 ): Promise<InboxEntry | null> {
   const j = sanitizeJobName(job);
   const t = (title || "").trim().slice(0, 200);
@@ -181,6 +186,8 @@ export async function appendInbox(
   if (!j || (!t && !b)) return null;
   const entry: InboxEntry = withFlags({ job: j, title: t, body: b, at: Date.now() }, flags?.kind, flags?.priority);
   if (typeof chat === "string" && isChatId(chat)) entry.chat = chat;
+  const card = cleanCard(flags?.card, t);
+  if (card) entry.card = card;
   try {
     await mkdir(INBOX_DIR, { recursive: true, mode: 0o700 });
     await appendFile(inboxFile(j), JSON.stringify(entry) + "\n", { mode: 0o600 });
@@ -192,9 +199,9 @@ export async function appendInbox(
   return entry;
 }
 
-/** POST /api/inbox {job,title,body,chat?,kind?,priority?} — internal append. */
+/** POST /api/inbox {job,title,body,chat?,kind?,priority?,card?} — internal append. */
 export async function handleInboxPost(req: IncomingMessage, res: ServerResponse, json: Json) {
-  let body: { job?: unknown; title?: unknown; body?: unknown; chat?: unknown; kind?: unknown; priority?: unknown };
+  let body: { job?: unknown; title?: unknown; body?: unknown; chat?: unknown; kind?: unknown; priority?: unknown; card?: unknown };
   try {
     body = JSON.parse(await readBody(req, 100_000));
   } catch {
@@ -214,6 +221,8 @@ export async function handleInboxPost(req: IncomingMessage, res: ServerResponse,
   }
   const entry: InboxEntry = withFlags({ job, title, body: text, at: Date.now() }, body.kind, body.priority);
   if (typeof body.chat === "string" && isChatId(body.chat)) entry.chat = body.chat;
+  const card = cleanCard(body.card, title);
+  if (card) entry.card = card;
   try {
     await mkdir(INBOX_DIR, { recursive: true, mode: 0o700 });
     await appendFile(inboxFile(job), JSON.stringify(entry) + "\n", { mode: 0o600 });

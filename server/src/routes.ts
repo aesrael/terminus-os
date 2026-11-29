@@ -13,13 +13,17 @@ import { mintLinkToken } from "./auth.js";
 import { handleBackendCommand, handleBackendFork } from "./backend-admin.js";
 import { handleBackgroundGet } from "./background-log.js";
 import { handleBackgroundStop } from "./background-stop.js";
+import { handleDelegateTranscript } from "./delegate-transcript.js";
+import { handleRender, handleRenderFrame } from "./render.js";
 import { handleAct, handleCookies, handleOpen, handleProfileDelete, handleProfileEnsure, handleProfileList, handleScrape, handleScrapeGet, handleScreenshotGet } from "./browser.js";
 import { handleGoalArm, handleGoalControl, handleGoalGet } from "./goals.js";
+import { handleHandoffContext } from "./handoff.js";
 import { handleInboxGet, handleInboxPost, handleUnread, streamChats } from "./inbox.js";
 import { handleListen } from "./listen.js";
 import { handleLocationGet, handleLocationReply } from "./location.js";
 import { handleRepoFile, handleRepoTree } from "./media.js";
-import { busyTurns, handleBackends, handleBindings, handleChat, handleCommands, handleCompact, handleContext, handleDefaultsGet, handleDefaultsPost, handleFork, handleHistory, handleModels, handleProgress, handleQueuedCancel, handleSessionDelete, handleSessions, handleSteer, handleStop, handleStream, handleSync, handleTitle, handleTitleSet, handleTurn } from "./opencode-proxy.js";
+import { busyTurns, handleBackends, handleBindings, handleChat, handleCommands, handleCompact, handleContext, handleDefaultsGet, handleDefaultsPost, handleFork, handleHistory, handleModels, handleProgress, handleQueuedCancel, handleSessionDelete, handleSessions, handleSteer, handleStop, handleStream, handleSync, handleTitle, handleTitleSet, handleTurn, turnOutcome } from "./opencode-proxy.js";
+import { handleSentTurns } from "./sent-turns.js";
 import { handlePbCmd, handlePbReply, handlePbStatus, handlePbStream } from "./phone-browser.js";
 import { handleWake } from "./wake.js";
 
@@ -82,9 +86,15 @@ export const apiRoutes: readonly Route[] = [
   get("/api/defaults", ({ req, res }) => handleDefaultsGet(req, res, json)),
   post("/api/defaults", ({ req, res }) => handleDefaultsPost(req, res, json)),
   post("/api/chat", ({ req, res }) => handleChat(req, res, json)),
+  get("/api/sent-turns", ({ req, res }) => handleSentTurns(req, res, json, turnOutcome)),
+  // App v1330's name for it.
+  get("/api/web-turns", ({ req, res }) => handleSentTurns(req, res, json, turnOutcome)),
   get("/api/stream", ({ req, res }) => handleStream(req, res)),
   post("/api/inbox", ({ req, res }) => handleInboxPost(req, res, json)),
   get("/api/inbox", ({ req, res }) => handleInboxGet(req, res, json)),
+  { method: "GET", path: "/api/delegate/", prefix: true, handle: ({ path, res }) => handleDelegateTranscript(res, path.slice("/api/delegate/".length), json) },
+  get("/api/render/frame", ({ res }) => handleRenderFrame(res)),
+  post("/api/render", ({ req, res }) => handleRender(req, res, json, readJsonBody)),
   get("/api/unread", ({ req, res }) => handleUnread(req, res, json)),
   get("/api/streams", ({ res }) => json(res, 200, { chats: streamChats() })),
   get("/api/wake", ({ req, res }) => handleWake(req, res)),
@@ -104,6 +114,11 @@ export const apiRoutes: readonly Route[] = [
   get("/api/context", ({ req, res }) => handleContext(req, res, json)),
   post("/api/session-delete", ({ req, res }) => handleSessionDelete(req, res, json)),
   post("/api/fork", ({ req, res }) => handleFork(req, res, json)),
+  post("/api/handoff/context", async ({ req, res }) => {
+    const b = await readJsonBody(req, 8000);
+    if (!b.ok) return json(res, b.status, { error: b.error });
+    return handleHandoffContext(req, res, json, b.value);
+  }),
   post("/api/steer", ({ req, res }) => handleSteer(req, res, json)),
   post("/api/queued-cancel", ({ req, res }) => handleQueuedCancel(req, res, json)),
   post("/api/backend-fork", ({ req, res }) => handleBackendFork(req, res, json)),

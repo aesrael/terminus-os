@@ -118,7 +118,12 @@ internal fun MainActivity.renderSessions() {
 internal fun MainActivity.maybeNotifyTurn(id: String, text: String, wasBg: Boolean) {
     val watching = activeSessionId == id
     android.util.Log.d("terminus", "notifyTurn chat=$id watching=$watching wasBg=$wasBg")
-    if (wasBg || !watching) ChatNotify.notifyTurn(this, text, id, try { chatStore.get(id)?.title ?: "" } catch (_: Exception) { "" })
+    if (!(wasBg || !watching)) return
+    val chat = try { chatStore.get(id) } catch (_: Exception) { null }
+    // Continue in…: the seed turn settling means the destination is ready; say that, not just the reply.
+    val ready = chat != null && chat.handoffFrom.isNotBlank() && Handoff.state(chat) == Handoff.State.READY &&
+        chat.messages.count { it.role == "assistant" && it.settled } == 1
+    ChatNotify.notifyTurn(this, if (ready) "Ready to continue · $text" else text, id, chat?.title ?: "")
 }
 
 /** Confirm-free, both-sides, id-bound delete: the captured id (never

@@ -157,6 +157,9 @@ internal fun MainActivity.setupWeb(w: WebView) {
 
 internal fun MainActivity.initChat() {
     chatStore = ChatStore(this)
+    // A new process with incognito chats left over means Terminus was closed without finishing (swiped away,
+    // killed): delete them now. Once per process, so a rotation doesn't.
+    if (!Incognito.purgedThisProcess) { Incognito.purgedThisProcess = true; purgeIncognito() }
     // A browser card left "live" by a killed app can never update again: close it out.
     try { chatStore.freezeStaleBrowserCards() } catch (_: Exception) {}
     chatPane = findViewById(R.id.chatPane)
@@ -226,7 +229,7 @@ internal fun MainActivity.initChat() {
     attachListBtn = findViewById(R.id.attachListBtn)
     contextRing = findViewById(R.id.contextRing)
     contextRing.setOnClickListener { showContextSheet() }
-    findViewById<View>(R.id.threadMenu).setOnClickListener { threadMenuDialog() }
+    findViewById<View>(R.id.threadMenu).setOnClickListener { if (activeSessionId == null) draftMenuDialog() else threadMenuDialog() }
     findViewById<View>(R.id.attachListBtn).setOnClickListener {
         activeSessionId?.let { showChatAttachments(it) }
     }
@@ -266,6 +269,7 @@ internal fun MainActivity.initChat() {
     sessionAdapter.onDeleteImport = { imp -> deleteRemoteSession(imp) }
     sessionAdapter.archivedOf = { c -> SessionAdapter.isArchived(c, System.currentTimeMillis(), false) }
     sessionAdapter.onOpenArchived = { setSessionFilter(3) }
+    sessionAdapter.onContinueIn = { c -> chooseContinueIn(c.id) }
     sessionAdapter.onArchive = { c ->
         val was = sessionAdapter.archivedOf(c)
         chatStore.setArchived(c.id, !was)
@@ -411,6 +415,24 @@ internal fun MainActivity.initChat() {
             }
             // In-thread action (failure rows): retry a failed turn as a
             // fresh send — same handler as the slash command.
+            // Continue in…: links between a chat and the chats it was continued in/from, and the set-up retry.
+            // Rich-card prompt action: put the suggested text in the composer; never sends on its own.
+            if (u.startsWith("terminus://prompt?")) {
+                try {
+                    android.net.Uri.parse(u).getQueryParameter("text")?.take(300)?.let { t ->
+                        composerInput.setText(t); composerInput.setSelection(t.length); composerInput.requestFocus()
+                    }
+                } catch (_: Exception) {}
+                return true
+            }
+            if (u.startsWith("terminus://chat?")) {
+                try { android.net.Uri.parse(u).getQueryParameter("id")?.let { if (chatStore.get(it) != null) openThread(it) else toast("That chat was deleted") } } catch (_: Exception) {}
+                return true
+            }
+            if (u.startsWith("terminus://handoff-retry")) {
+                try { android.net.Uri.parse(u).getQueryParameter("chat")?.let { retryHandoff(it) } } catch (_: Exception) {}
+                return true
+            }
             if (u.startsWith("terminus://retry")) {
                 try {
                     val uri = android.net.Uri.parse(u)

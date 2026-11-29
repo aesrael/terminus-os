@@ -206,6 +206,15 @@ internal fun MainActivity.startStream(id: String) {
                             }
                             runOnUiThread { finishStreamTurn(id, fturn, ft, fe, fmid, fcode) }
                         }
+                        // Another client's message in this chat. The pull adds it, and its reply follows
+                        // on this stream. This phone's own come back too and are already here.
+                        "message" -> {
+                            val o = try { org.json.JSONObject(ev.data) } catch (_: Exception) { null }
+                            val turn = o?.optString("turnId", "").orEmpty()
+                            val news = turn.isNotBlank() && (o?.optBoolean("cancelled") == true ||
+                                chatStore.get(id)?.messages?.none { it.turnId == turn } == true)
+                            if (news) Thread { SentTurnSync.pull(applicationContext) }.start()
+                        }
                         "inbox" -> {
                             runOnUiThread { syncInbox() }
                         }
@@ -481,6 +490,7 @@ internal fun MainActivity.reconcileTurn(id: String, turnId: String, tap: Boolean
 internal fun MainActivity.syncThread(id: String, manual: Boolean = false) {
     val t0 = System.currentTimeMillis()
     if (manual) pullStartChecking()
+    if (manual) Thread { SentTurnSync.pull(applicationContext) }.start()
     // The footer shows for at least a beat so a fast answer never reads as a flicker.
     fun finishManual(msg: String, then: (() -> Unit)? = null) {
         if (!manual) return
@@ -501,6 +511,12 @@ internal fun MainActivity.syncThread(id: String, manual: Boolean = false) {
             finishManual(pullSyncMessage(turns.size, r.running.isNotEmpty()))
             if (activeSessionId == id) refreshSendNowLinks()
             for (t in turns) reconcileTurn(id, t)
+            // Orphan typing rows: a placeholder the server isn't running or holding, and didn't
+            // just close out, was settled earlier without reaching this row. Read its exact result;
+            // settled replies go through the normal done path (merge/drop rules), unknown stays put.
+            val busy = (r.running + r.waiting + turns).toSet()
+            val orphans = try { chatStore.liveTurnIds(id) } catch (_: Exception) { emptyList() }
+            for (t in orphans) if (t !in busy) reconcileTurn(id, t)
         }
     }.start()
 }

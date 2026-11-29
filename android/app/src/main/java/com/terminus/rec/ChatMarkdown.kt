@@ -7,6 +7,8 @@ object ChatMarkdown {
     @Volatile var pbScript: String = ""
     /** Styles for the browser card (assets/pb-card.css), same hand-over as [pbScript]. */
     @Volatile var pbCss: String = ""
+    @Volatile var workerScript: String = ""
+    @Volatile var workerCss: String = ""
     /** Shared card look for tool rows, collapsibles, alarm card and code blocks (assets/thread-cards.css). */
     @Volatile var threadCardsCss: String = ""
     /** Thread-wide behaviour: the code-block copy button (assets/thread-ui.js). */
@@ -16,7 +18,7 @@ object ChatMarkdown {
 
     /** Send time per row, device-local 24h clock. */
     private fun rowTime(ts: Long): String =
-        try { timeFmt.format(java.util.Date(ts)) } catch (_: Exception) { "" }
+        try { if (ts > 0) timeFmt.format(java.util.Date(ts)) else "" } catch (_: Exception) { "" }
 
     /** Short display form for a changed file path: last two segments,
      *  middle-cut when long. Pure, unit-tested. */
@@ -32,6 +34,8 @@ object ChatMarkdown {
 
     /** Day chip label, device-local: Today / Yesterday / 24 Oct. */
     private fun dayLabel(ts: Long): String {
+        // A message with no recorded time (Codex history) shows none, not 1 Jan.
+        if (ts <= 0) return ""
         return try {
             val cal = java.util.Calendar.getInstance()
             val today = java.util.Calendar.getInstance()
@@ -123,7 +127,10 @@ object ChatMarkdown {
         val live = m.role == "assistant" && m.turnId.isNotBlank() && !m.settled
         val typing = live && m.text == "…"
         val hasReplyActions = m.role == "assistant" && m.settled && chatId.isNotBlank()
-        sb.append("<div class='row ").append(cls).append(if (hasReplyActions) " has-reply-actions" else "").append(if (typing) " typing" else "").append(if (live && !typing) " live" else "").append("'")
+        val handoffSeed = m.role == "user" && Handoff.isPacket(m.text)
+        // Rich card (structured delivery): same row, drawn from the same text (RichCard.kt).
+        val rc = if (m.role == "assistant" && m.card.isNotBlank()) RichCard.parse(m.card) else null
+        sb.append("<div class='row ").append(cls).append(if (handoffSeed) " handoff" else "").append(rc?.let { RichCard.rowClasses(it) } ?: "").append(if (hasReplyActions) " has-reply-actions" else "").append(if (typing) " typing" else "").append(if (live && !typing) " live" else "").append("'")
         if (live && !typing) sb.append(" id='live-").append(escAttr(m.turnId)).append("'")
         else if (live) sb.append(" id='live'")
         // Stable history anchor: global message index, so growing the
@@ -146,7 +153,9 @@ object ChatMarkdown {
             for (a in m.allAttachments) sb.append(attachmentHtml(a, m.durationSec, token))
             // Your own messages are capped at 30% of the screen (thread-ui.js adds "Show all" when clipped):
             // you rarely reread them, and a long paste shouldn't push the reply off screen.
-            if (m.role == "user") sb.append("<div class='ubody'>").append(bodyHtml(m.text, token)).append("</div>")
+            if (handoffSeed) sb.append(handoffCardHtml(m.text))
+            else if (rc != null) sb.append(RichCard.innerHtml(rc, m.text) { bodyHtml(it, token) })
+            else if (m.role == "user") sb.append("<div class='ubody'>").append(bodyHtml(m.text, token)).append("</div>")
             else sb.append(bodyHtml(m.text, token))
             if (m.role == "user" && m.voiceSendCommand) {
                 sb.append("<div class='cmeta voice-send-meta' title='Sent by voice command'><svg class='voice-send-icon' viewBox='0 0 24 24' aria-hidden='true'><path d='M12 2a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v4' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/></svg>sent by voice</div>")
@@ -272,26 +281,10 @@ object ChatMarkdown {
         return daySepHtml(ts)
     }
 
-    fun threadHtml(
-        title: String,
-        model: String,
-        messages: List<ChatMessage>,
-        token: String = "",
-        progress: List<OpencodeApi.ProgressStep>? = null,
-        doneSteps: List<OpencodeApi.ProgressStep> = emptyList(),
-        autoScroll: Boolean = true,
-        keepScrollY: Int = -1,
-        dark: Boolean = false,
-        hiddenCount: Int = 0,
-        liveBox: Boolean = true,
-        chatId: String = "",
-        baseIndex: Int = 0,
-        /** Open at this message (global index) instead of the bottom: the first unread one. */
-        anchorIdx: Int = -1
-    ): String {
+    /** The thread stylesheet: everything [threadHtml] puts between its style tags. Public so the web app
+     *  can reuse the exact phone look (exported by the WebGoldenExport test). */
+    fun threadCss(dark: Boolean): String {
         val sb = StringBuilder()
-        sb.append("<html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
-        sb.append("<style>")
         sb.append("html,body{max-width:100%}")
         if (dark) {
             sb.append("body{font-family:sans-serif;font-size:17px;line-height:1.5;margin:0 auto;max-width:44rem;padding:12px;background:#1A1712;color:#ECE7DA;overflow-x:hidden;overflow-wrap:break-word;word-wrap:break-word;word-break:break-word}")
@@ -439,10 +432,34 @@ object ChatMarkdown {
         sb.append(".user a,.user .sendfail a{color:#A9CCF5}")
         }
         sb.append(threadCardsCss)
-        sb.append("</style></head><body>")
-        if (hiddenCount > 0) {
+        sb.append(workerCss)
+        return sb.toString()
+    }
+
+    fun threadHtml(
+        title: String,
+        model: String,
+        messages: List<ChatMessage>,
+        token: String = "",
+        progress: List<OpencodeApi.ProgressStep>? = null,
+        doneSteps: List<OpencodeApi.ProgressStep> = emptyList(),
+        autoScroll: Boolean = true,
+        keepScrollY: Int = -1,
+        dark: Boolean = false,
+        hiddenCount: Int = 0,
+        liveBox: Boolean = true,
+        chatId: String = "",
+        baseIndex: Int = 0,
+        /** Open at this message (global index) instead of the bottom: the first unread one. */
+        anchorIdx: Int = -1
+    ): String {
+        val sb = StringBuilder()
+        sb.append("<html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+        sb.append("<style>").append(threadCss(dark)).append("</style></head><body>")
+        // Negative: there are older rows, how many isn't known (the web page, before it fetches them).
+        if (hiddenCount != 0) {
             sb.append("<div class='morehist'><a href=\"terminus://more\">↑ show ")
-                .append(hiddenCount.toString()).append(" earlier</a></div>")
+                .append(if (hiddenCount > 0) "$hiddenCount " else "").append("earlier</a></div>")
         }
         if (messages.isEmpty()) {
             sb.append("<div class='row assistant'><b>Start a conversation</b><br>")
@@ -553,6 +570,7 @@ object ChatMarkdown {
         sb.append("<script>(function(){var r=document.querySelectorAll('.row');for(var i=0;i<r.length-2;i++)r[i].style.animation='none';})();")
         // Live browser card: assets/pb-card.js, handed over once at startup (see pbScript).
         sb.append(pbScript).append("\n")
+        sb.append(workerScript).append("\n")
         sb.append(threadUiJs).append("\n")
         sb.append(LINK_CHIP_JS).append("\n")
         sb.append("</script>")
@@ -712,7 +730,7 @@ object ChatMarkdown {
         val http = lower.startsWith("http://") || lower.startsWith("https://")
         if (isImageUrl(lower)) {
             val u = if (http) withToken(path, token) else "file://$path"
-            return "<a href=\"$u\"><img class=\"timg\" src=\"$u\"></a>"
+            return "<a href=\"${escAttr(u)}\"><img class=\"timg\" src=\"${escAttr(u)}\"></a>"
         }
         if (lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".webm")) {
             val u = if (http) withToken(path, token) else "file://$path"
@@ -731,12 +749,12 @@ object ChatMarkdown {
                 bars.append("<i style='height:").append(bh).append("px'></i>")
             }
             return "<div class='aud'><div class='wave'>$bars</div>" +
-                "<audio controls preload=\"metadata\" src=\"$u\"></audio>" +
+                "<audio controls preload=\"metadata\" src=\"${escAttr(u)}\"></audio>" +
                 "<span class='dur'>$dur</span></div>"
         }
         val name = esc(path.substringAfterLast("/"))
         val u = if (http) withToken(path, token) else "file://$path"
-        return "<div>📎 <a href=\"$u\">$name</a></div>"
+        return "<div>📎 <a href=\"${escAttr(u)}\">$name</a></div>"
     }
 
     fun bodyHtml(src: String, token: String = ""): String {
@@ -855,7 +873,9 @@ object ChatMarkdown {
         // span's closing backtick into an href, leaving a <code> unclosed: the browser reopens it in the
         // rows that follow, which reads as formatting leaking between messages.
         val spans = mutableListOf<String>()
-        var r = s.replace(Regex("`([^`]+)`")) {
+        // Double quotes are held as \u0002 while the rules run: text is escaped for <>& only, so a quote inside
+        // a URL would otherwise close the href and add attributes of the sender's choosing.
+        var r = s.replace("\u0002", "").replace('"', '\u0002').replace(Regex("`([^`]+)`")) {
             // A span that is only a URL, email or phone number is a contact the agent happened to backtick:
             // render it as the tappable link it was meant to be, not as dead code.
             spans.add(contactLinkFor(it.groupValues[1].trim(), token) ?: "<code>${it.groupValues[1]}</code>")
@@ -888,18 +908,21 @@ object ChatMarkdown {
         // CommonMark for paths with spaces) strip to the bare path. NOTE:
         // the whole input is HTML-escaped before this runs, so angles
         // arrive as &lt;…&gt; — match that form (raw <…> kept defensively).
-        r = r.replace(Regex("\\[([^\\]]+)]\\((&lt;.+?&gt;|<[^>]+>|https?://[^)]+|terminus://[^)]+|mailto:[^)\\s]+|tel:[^)\\s]+|/[^)]*)\\)")) {
+        r = r.replace(Regex("\\[([^\\]]+)]\\((&lt;.+?&gt;|<[^>]+>|https?://[^)]+|terminus://[^)]+|mailto:[^)\\s]+|tel:[^)\\s]+|file:[^)]*|/[^)]*)\\)")) {
             val label = it.groupValues[1]
             var d = it.groupValues[2].trim()
             if (d.startsWith("<") && d.endsWith(">")) d = d.substring(1, d.length - 1).trim()
             if (d.startsWith("&lt;") && d.endsWith("&gt;")) d = d.substring(4, d.length - 4).trim()
             when {
+                // A file on the Mac can't open on the phone: keep the words, drop the raw link.
+                d.startsWith("file:") -> label
                 d.startsWith("http://") || d.startsWith("https://") ->
                     if (isVideoUrl(d)) videoHtml(withToken(d, token))
                     else "<a href=\"${withToken(d, token)}\">$label</a>"
                 d.startsWith("terminus://") ->
                     if (d.startsWith("terminus://alarm")) alarmCardHtml(d, label)
                     else if (d == "terminus://browser" || d.startsWith("terminus://browser#f=") || d.startsWith("terminus://browser?f=")) browserCardHtml(d, label)
+                    else if (d.startsWith("terminus://worker?id=") || d.startsWith("terminus://worker#f=")) workerCardHtml(d, label)
                     else "<a href=\"$d\">$label</a>"
                 d.startsWith("mailto:") || d.startsWith("tel:") -> "<a href=\"$d\">$label</a>"
                 d.startsWith("/") && d.length > 1 ->
@@ -918,7 +941,7 @@ object ChatMarkdown {
             // ')' is sentence punctuation (…(see https://…)).
             fun parenBalanced(s: String): Boolean =
                 s.count { c -> c == '(' } >= s.count { c -> c == ')' }
-            while (u.isNotEmpty() && u.last() in charArrayOf('.', ',', ';', ':', '!', '?', ')', ']', '\'', '"', '}')) {
+            while (u.isNotEmpty() && u.last() in charArrayOf('.', ',', ';', ':', '!', '?', ')', ']', '\'', '"', '\u0002', '}')) {
                 // Keep entity tails (…&amp;) intact: never strip ';' there.
                 if (u.last() == ';' && u.endsWith("&amp;")) break
                 if (u.last() == ')' && parenBalanced(u)) break
@@ -945,7 +968,7 @@ object ChatMarkdown {
             val pre = it.groupValues[1]
             var u = it.groupValues[2]
             var trail = ""
-            while (u.isNotEmpty() && u.last() in charArrayOf('.', ',', ';', ':', '!', '?', ')', ']', '\'', '"', '}')) {
+            while (u.isNotEmpty() && u.last() in charArrayOf('.', ',', ';', ':', '!', '?', ')', ']', '\'', '"', '\u0002', '}')) {
                 if (u.last() == ';' && u.endsWith("&amp;")) break
                 trail = u.last() + trail
                 u = u.dropLast(1)
@@ -963,11 +986,11 @@ object ChatMarkdown {
         r = r.replace(Regex("\\*\\*(.+?)\\*\\*")) { "<b>${it.groupValues[1]}</b>" }
         r = r.replace(Regex("(^|[^\\w*])\\*([^\\s*][^*]*?)\\*")) { "${it.groupValues[1]}<i>${it.groupValues[2]}</i>" }
         spans.forEachIndexed { i, html -> r = r.replace("\u0001$i\u0001", html) }
-        return r
+        return r.replace(Regex("<[^>]*>")) { it.value.replace("\u0002", "&quot;") }.replace('\u0002', '"')
     }
 
     private val EMAIL_RE = Regex("[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}")
-    /** International (+44 7700 900123) or UK national (01268 123456, 07700 900123). Digit counts are checked
+    /** International (+44 7700 900123) or UK national (01632 960123, 07700 900123). Digit counts are checked
      *  after matching, so dates, ids and prices that merely look similar stay text. */
     private val PHONE_RE = Regex("(?<![\\w@./:#+-])(\\+\\d{1,3}[ .-]?\\(?\\d{1,4}\\)?(?:[ .-]?\\d{2,4}){2,4}|0\\d{2,4}[ .-]?\\d{3,4}[ .-]?\\d{3,4})(?![\\w-])")
     private val TAG_RE = Regex("<a\\b[^>]*>.*?</a>|<[^>]*>", RegexOption.DOT_MATCHES_ALL)
@@ -999,7 +1022,7 @@ object ChatMarkdown {
 
     /** The link for a backticked span that is exactly one URL, email or phone number; null for real code. */
     internal fun contactLinkFor(span: String, token: String = ""): String? = when {
-        Regex("https?://[^\\s<>\"]+").matches(span) -> "<a class=\"lk\" data-u=\"$span\" href=\"${withToken(span, token)}\">$span</a>"
+        Regex("https?://[^\\s<>\"\u0002]+").matches(span) -> "<a class=\"lk\" data-u=\"$span\" href=\"${withToken(span, token)}\">$span</a>"
         EMAIL_RE.matches(span) -> "<a href=\"mailto:$span\">$span</a>"
         PHONE_RE.matches(span) -> phoneLink(span)
         else -> null
@@ -1051,6 +1074,7 @@ object ChatMarkdown {
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace("\"", "&quot;")
+        .replace("'", "&#39;")
 
     private fun urlEncode(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
@@ -1088,6 +1112,15 @@ object ChatMarkdown {
     }
 
     /** Browser session card: header, numbered steps with screenshots, footer with Open view. Filled live by window.__pb. */
+    /** Continue in…: the seed turn as a compact card (what came over, from where); the full packet one tap away. */
+    internal fun handoffCardHtml(packet: String): String {
+        val i = Handoff.describe(packet)
+        return "<div class='hocard'><div class='hohead'>↪ Context from <b>" + esc(i.chat.ifBlank { "another chat" }) + "</b>" +
+            (if (i.from.isNotBlank()) " · " + esc(i.from) else "") + "</div>" +
+            "<div class='hosub'>" + esc(Handoff.subline(i)) + "</div>" +
+            "<details class='hodet'><summary>What was sent</summary><pre class='hopre'>" + esc(packet) + "</pre></details></div>"
+    }
+
     internal fun browserCardHtml(url: String, label: String): String {
         val head = if (label.isNotBlank() && label != url) esc(label) else "Browser session"
         val hex = url.substringAfter("terminus://browser#f=", "")
@@ -1113,6 +1146,26 @@ object ChatMarkdown {
             "<div class='pbbody'><div class='pbsteps'></div><div class='pbnote'></div>" +
             "<div class='pbfoot'><img class='pbthumb'><span class='pbfm'><b class='pbfootmsg'></b><span class='pburl'></span></span>" +
             "<a class='pbopen' href=\"${escAttr(url)}\">Open view ↗</a></div></div></div>"
+    }
+
+    /** Delegate worker card. A live one is filled by window.__wk; a finished one carries its record in the link
+     *  (#f=) and its steps are drawn here, collapsed. */
+    internal fun workerCardHtml(url: String, label: String): String {
+        val id = url.substringAfter("terminus://worker?id=", "").substringBefore('&')
+        val frozen = url.substringAfter("terminus://worker#f=", "")
+        val data = frozen.matches(Regex("[0-9a-fA-F]{2,}"))
+        val record = if (!data) null else try {
+            WorkerCard.unhex(frozen)?.let { WorkerCard.parse(String(it, Charsets.UTF_8)) }
+        } catch (_: Exception) { null }
+        val status = when {
+            !data -> "Running"
+            record == null -> "Ended"
+            else -> WorkerCard.statusText(record.optString("status"), WorkerCard.count(record))
+        }
+        return "<div class='wkcard ${if (data) "wkclosed' data-k='w${frozen.hashCode()}'" else "wk-live' data-id='${escAttr(id)}'"}>" +
+            "<div class='wkhead'><span class='wkic'>⚙</span><b class='wktitle'>${esc(label.ifBlank { "Worker" })}</b>" +
+            "<span class='wkstatus'>$status</span><span class='wkchev'>⌃</span></div><div class='wkbody'><div class='wksteps'>" +
+            (record?.let { WorkerCard.stepsHtml(it) } ?: "") + "</div></div></div>"
     }
 
     /** First chunk about 200 chars, then about 600, each cut at a sentence end when one is near. */

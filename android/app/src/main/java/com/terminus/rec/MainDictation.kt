@@ -8,6 +8,43 @@ import java.io.File
 
 /** Dictation and voice recording in chat. Extension functions of [MainActivity], moved out of it unchanged. */
 
+/** Dictation ends after this long with no voice heard (a pause, a think, a phone call nearby never ends it). */
+internal const val DICT_IDLE_MS = 5 * 60_000L
+
+/** Pure: has dictation gone [DICT_IDLE_MS] without hearing a voice? */
+internal fun dictIdleOver(lastHeard: Long, now: Long): Boolean = now - lastHeard > DICT_IDLE_MS
+
+/** Dictating into a chat whose thread isn't the one open: words go to that chat's saved draft. */
+internal fun MainActivity.dictAway(): Boolean = dictating && dictChat != null && activeSessionId != dictChat
+
+/** The dictated text as it stands: the composer, or the dictating chat's draft while away. */
+internal fun MainActivity.dictCurrent(): String =
+    if (dictAway()) chatStore.get(dictChat!!)?.draft.orEmpty() else composerInput.text.toString()
+
+/** Called just before the open thread changes. Dictation in a saved chat keeps going (its text is saved to
+ *  that chat's draft first); dictation in an unsaved new-chat draft has nowhere to go, so it ends. */
+internal fun MainActivity.leaveForDictation() {
+    if (!dictating) return
+    val chat = dictChat ?: run { stopDictation(); return }
+    if (activeSessionId == chat) {
+        // A debounced composer save landing after the away writes would look like an edit: drop it, then save.
+        dropPendingDraft()
+        try { chatStore.setDraft(chat, dictRendered) } catch (_: Exception) {}
+    }
+}
+
+/** After the open thread changed: the chip names the chat while away, and its list row says it is listening. */
+internal fun MainActivity.syncDictation() {
+    if (dictating) setDictationUi(true)
+    try { sessionAdapter.dictatingChat = if (dictAway()) dictChat else null } catch (_: Exception) {}
+}
+
+/** The send word was heard while away: the open composer belongs to another chat, so keep the text as a draft. */
+internal fun MainActivity.keptAsDraft(chat: String?) {
+    val title = chat?.let { chatStore.get(it)?.title }.orEmpty().ifBlank { "the chat" }
+    toast("Saved as a draft in $title")
+}
+
 /** Chat mic: dictate in-app (waits through pauses); tap again to stop. Falls back to the system popup. */
 internal fun MainActivity.onChatMic() {
     if (dictating) { stopDictation(); return }
@@ -42,7 +79,7 @@ internal fun MainActivity.dictJoin(a: String, b: String): String =
 internal fun MainActivity.armSendIfReady() {
     if (!dictating || !prefs.voiceSendEnabled()) { dictSendArmedAt = 0L; return }
     val phrase = Regex.escape(prefs.voiceSendPhrase())
-    if (Regex("(?i)(?:^|\\s+)(?:and\\s+)?$phrase[.!?]*$").containsMatchIn(composerInput.text.toString())) {
+    if (Regex("(?i)(?:^|\\s+)(?:and\\s+)?$phrase[.!?]*$").containsMatchIn(dictCurrent())) {
         if (dictSendArmedAt == 0L) dictSendArmedAt = android.os.SystemClock.elapsedRealtime()
     } else dictSendArmedAt = 0L
 }
@@ -56,15 +93,16 @@ internal fun MainActivity.fireArmedSend() {
     if (!dictating) return
     val phrase = Regex.escape(prefs.voiceSendPhrase())
     val sendSuffix = Regex("(?i)(?:^|\\s+)(?:and\\s+)?$phrase[.!?]*$")
-    val said = composerInput.text.toString()
+    val said = dictCurrent()
     if (!sendSuffix.containsMatchIn(said)) return
     dictDone = said.replace(sendSuffix, "").trimEnd().let { full ->
         if (dictBase.isNotBlank() && full.startsWith(dictBase)) full.removePrefix(dictBase).trim() else full
     }
     renderDictation("")
     if (!dictating) return
+    val away = dictAway(); val chat = dictChat
     stopDictation()
-    if (composerInput.text.isNotBlank()) sendChat(voiceSendCommand = true)
+    if (away) keptAsDraft(chat) else if (composerInput.text.isNotBlank()) sendChat(voiceSendCommand = true)
 }
 
 /** The phrase heard so far becomes final text (a pause must never discard it). */
@@ -80,6 +118,7 @@ internal fun MainActivity.startDictation() {
     if (!isThreadOpen()) openDraft()
     replyVoice.stop()
     dictating = true
+    dictChat = activeSessionId
     dictBase = composerInput.text.toString()
     dictDone = ""
     dictRendered = dictBase
@@ -131,8 +170,17 @@ internal fun MainActivity.listenOnce() {
 
 /** Show what has been heard so far in the composer. If the person edited the box meanwhile, they take over. */
 internal fun MainActivity.renderDictation(partial: String) {
-    if (composerInput.text.toString() != dictRendered) { stopDictation(); return }
     val joined = dictJoin(dictBase, dictJoin(dictDone, partial))
+    if (dictAway()) {
+        // Away from its chat: keep writing that chat's draft. A draft changed meanwhile means the person took over.
+        val chat = dictChat!!
+        val stored = chatStore.get(chat)?.draft ?: run { stopDictation(); return }
+        if (stored != dictRendered) { stopDictation(); return }
+        try { chatStore.setDraft(chat, joined) } catch (_: Exception) {}
+        dictRendered = joined
+        return
+    }
+    if (composerInput.text.toString() != dictRendered) { stopDictation(); return }
     composerInput.setText(joined)
     composerInput.setSelection(composerInput.text.length)
     dictRendered = composerInput.text.toString()
@@ -163,8 +211,9 @@ internal fun MainActivity.dictHeardFinal(said: String, relisten: Boolean) {
     dictPartial = ""
     renderDictation("")
     if (send) {
+        val away = dictAway(); val chat = dictChat
         stopDictation()
-        if (composerInput.text.isNotBlank()) sendChat(voiceSendCommand = true)
+        if (away) keptAsDraft(chat) else if (composerInput.text.isNotBlank()) sendChat(voiceSendCommand = true)
     } else {
         armSendIfReady()
         if (relisten) dictHandler.postDelayed({ listenOnce() }, 75)
@@ -175,6 +224,8 @@ internal fun MainActivity.dictHeardFinal(said: String, relisten: Boolean) {
 internal fun MainActivity.stopDictation() {
     if (!dictating) return
     dictating = false
+    dictChat = null
+    try { sessionAdapter.dictatingChat = null } catch (_: Exception) {}
     dictSendArmedAt = 0L
     dictHandler.removeCallbacksAndMessages(null)
     macDict?.stop(); macDict = null
@@ -191,7 +242,8 @@ internal fun MainActivity.setDictationUi(on: Boolean) {
     val dp = resources.displayMetrics.density
     val st = chatRecStatus
     if (on) {
-        val label = android.text.SpannableString("●  Listening, tap to stop")
+        val away = dictChat?.takeIf { dictAway() }?.let { chatStore.get(it)?.title }?.ifBlank { null }
+        val label = android.text.SpannableString(if (away != null) "●  Listening for $away, tap to stop" else "●  Listening, tap to stop")
         label.setSpan(android.text.style.ForegroundColorSpan(getColor(R.color.t_ok)), 0, 1,
             android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         st.text = label

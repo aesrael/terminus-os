@@ -41,14 +41,6 @@ internal fun MainActivity.targetChatFor(job: String, chat: String = ""): String 
 internal fun MainActivity.targetTitleFor(job: String): String =
     if (job == "alerts" || job == "system") "Alerts" else job
 
-/** Quiet hours kill pings, dot remains. Default 22:00–07:00. */
-internal fun MainActivity.inQuietHours(): Boolean {
-    val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-    val s = prefs.quietStart()
-    val e = prefs.quietEnd()
-    return if (s <= e) h in s until e else h >= s || h < e
-}
-
 internal fun MainActivity.fmtTime(at: Long): String = try {
     java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.US).format(java.util.Date(at))
 } catch (_: Exception) { "" }
@@ -74,7 +66,7 @@ internal fun MainActivity.syncInbox(minGapMs: Long = 0L) {
             for ((cid, e) in fresh) {
                 if (activeSessionId == cid) {
                     renderThread(cid)
-                } else if (!inQuietHours()) {
+                } else if (!QuietHours.now(prefs)) {
                     ensureNotifPermission()
                     val chat = chatStore.get(cid)
                     if (e.kind == "event" && chat?.waitingOnYou() == true) {
@@ -82,7 +74,7 @@ internal fun MainActivity.syncInbox(minGapMs: Long = 0L) {
                     } else if (e.kind == "reply") {
                         ChatNotify.notifyTurn(this, e.body, cid, chat?.title.orEmpty())
                     } else {
-                        ChatNotify.notifyInbox(this, e.job, inboxPreview(e.body.ifBlank { e.title }), cid)
+                        ChatNotify.notifyInbox(this, e.job, RichCard.notificationText(e.card, e.body) ?: inboxPreview(e.body.ifBlank { e.title }), cid)
                     }
                 }
             }

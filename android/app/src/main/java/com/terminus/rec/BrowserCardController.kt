@@ -92,13 +92,19 @@ class BrowserCardController(
             steps.put(org.json.JSONObject().put("id", x.optLong("id")).put("s", s)
                 .put("t", x.optString("t")).put("ms", x.optInt("ms")).put("d", x.optString("d")))
         }
-        val payload = org.json.JSONObject().put("n", o.optInt("n")).put("steps", steps).toString()
+        // h: the sites visited, for the icons in the card's header (fetched by the Mac, see MapBridge.siteIcon).
+        val payload = org.json.JSONObject().put("n", o.optInt("n")).put("steps", steps)
+            .put("h", org.json.JSONArray(hosts.toList().take(6))).toString()
         // Hex keeps the link free of characters markdown or URLs could mangle.
         val hex = payload.toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
         // Name from what was done: the sites visited, else the first real step.
         val hostList = hosts.toList()
-        val host = if (hostList.isEmpty()) null
-            else hostList.take(2).joinToString(", ") + if (hostList.size > 2) " +${hostList.size - 2}" else ""
+        // The icons on the card name the sites; the label only counts them.
+        val host = when (hostList.size) {
+            0 -> null
+            1 -> "a site"
+            else -> "${hostList.size} sites"
+        }
         val firstStep = (0 until src.length()).map { src.getJSONObject(it).optString("t") }
             .firstOrNull { it.isNotBlank() && !it.startsWith("Browser ready") }
         val name = (if (!host.isNullOrBlank()) "Browsed $host" else firstStep ?: "Browser session")

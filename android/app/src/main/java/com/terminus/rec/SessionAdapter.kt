@@ -81,19 +81,26 @@ class SessionAdapter(
         val open: View = v.findViewById(R.id.bannerOpen)
     }
 
-    class BriefVH(v: View) : RecyclerView.ViewHolder(v) {
-        val text: TextView = v.findViewById(R.id.briefText)
+    /** A delivery that asked to stand out (ListCards). */
+    class CardVH(v: View) : RecyclerView.ViewHolder(v) {
+        val card: com.google.android.material.card.MaterialCardView = v as com.google.android.material.card.MaterialCardView
+        val icon: ImageView = v.findViewById(R.id.richIcon)
+        val kicker: TextView = v.findViewById(R.id.richKicker)
+        val summary: TextView = v.findViewById(R.id.richSummary)
+        val detail: TextView = v.findViewById(R.id.richDetail)
+        val open: com.google.android.material.button.MaterialButton = v.findViewById(R.id.richOpen)
     }
 
-    /** One list entry: a chat row, an importable server row, a section header, or the morning-brief card. */
+    /** One list entry: a chat row, an importable server row, a section header, or a stand-out card. */
     private class Entry(
         val kind: Int,
         val session: ChatSession? = null,
         val imp: OpencodeApi.RemoteSession? = null,
         val label: String = "",
+        val card: ListCards.Item? = null,
     )
 
-    /** Date sections (Needs you, Pinned, Today, Yesterday, ...) and the brief card. The host turns this on only
+    /** Date sections (Needs you, Pinned, Today, Yesterday, ...) and the stand-out cards. The host turns this on only
      *  for the plain recent-sorted list: not while searching, filtering by tab, or sorting by name or activity. */
     var sections: Boolean = false
         set(v) {
@@ -118,7 +125,7 @@ class SessionAdapter(
         selectedIds.clear()
         selectedImports.clear()
         selectionMode = false
-        notifyDataSetChanged()
+        rebuild()
         onSelectionChanged(0)
     }
 
@@ -128,7 +135,7 @@ class SessionAdapter(
         } else {
             selectedIds.add(s.id)
         }
-        notifyDataSetChanged()
+        rebuild()
         onSelectionChanged(selectionCount())
     }
 
@@ -138,7 +145,7 @@ class SessionAdapter(
         } else {
             selectedImports.add(imp.id)
         }
-        notifyDataSetChanged()
+        rebuild()
         onSelectionChanged(selectionCount())
     }
 
@@ -148,6 +155,8 @@ class SessionAdapter(
 
     /** Archive: the host decides what counts as archived (pinned, unread and schedule rules live there). */
     var onArchive: (ChatSession) -> Unit = {}
+    /** Continue in…: carry this chat's context to other backends (MainContinue.kt). */
+    var onContinueIn: (ChatSession) -> Unit = {}
     var archivedOf: (ChatSession) -> Boolean = { false }
     var onOpenArchived: () -> Unit = {}
     /** Archived chats hidden from this list; > 0 adds an "Archived · N" row at the bottom. */
@@ -172,7 +181,7 @@ class SessionAdapter(
         renderedRows = rows()
     }
 
-    /** Flat entries for the list: optional brief card, then rows with a header before each bucket, then imports. */
+    /** Flat entries for the list: stand-out cards, then rows with a header before each bucket, then imports. */
     private fun buildEntries(): List<Entry> {
         val now = System.currentTimeMillis()
         val out = ArrayList<Entry>(items.size + imports.size + 6)
@@ -185,20 +194,17 @@ class SessionAdapter(
                 out += Entry(4, session = urgent, label = needsYouAge(urgent.updatedAt, now) + "\n" + urgent.needsYou)
                 chats = items.filter { it.id != urgent.id }
             }
-            var card: Pair<ChatSession, String>? = null
-            for (s in chats) {
-                val last = s.messages.lastOrNull { it.role == "assistant" } ?: continue
-                val text = briefCardText(s.id, s.unread, last.text, last.ts, now) ?: continue
-                card = s to text
-                break
-            }
-            if (card != null) {
-                out += Entry(3, session = card.first, label = card.second)
-                chats = chats.filter { it.id != card.first.id }   // the card stands in for the row
-            }
+            // Deliveries that asked to stand out, until read (ListCards). Selecting shows plain rows.
+            val cards = if (selectionMode) emptyMap() else chats.mapNotNull { s -> ListCards.of(s, now)?.let { s.id to it } }.toMap()
+            val top = ListCards.topOrder(cards.entries.map { it.key to it.value })
+            for ((id, c) in top) out += Entry(3, session = chats.first { it.id == id }, card = c)
+            chats = chats.filter { c -> top.none { it.first == c.id } }   // the card stands in for the row
             val buckets = chats.map { listBucket(it.waitingOnYou(now), it.pinned, it.updatedAt, now) }
             for ((bucket, i) in sectionPlan(buckets)) {
-                out += if (bucket != null) Entry(2, label = bucket.label) else Entry(0, session = chats[i])
+                out += if (bucket != null) Entry(2, label = bucket.label) else {
+                    val row = cards[chats[i].id]?.takeIf { it.mode == "row" }
+                    if (row != null) Entry(3, session = chats[i], card = row) else Entry(0, session = chats[i])
+                }
             }
         } else {
             chats.forEach { out += Entry(0, session = it) }
@@ -261,6 +267,10 @@ class SessionAdapter(
      *  can't light up an unrelated stale turn. */
     var liveChats: Set<String> = emptySet()
 
+    /** The chat being dictated into while its thread isn't open (MainDictation): its row says "listening…". */
+    var dictatingChat: String? = null
+        set(v) { if (field != v) { field = v; refreshRows() } }
+
     /** Chats with a server delete in flight: dimmed rows with a Deleting
      *  state, never silently gone. Mirrors the liveChats pattern. */
     var deletingIds: Set<String> = emptySet()
@@ -287,13 +297,13 @@ class SessionAdapter(
                     val s = e.session!!
                     val (images, files) = countAttachments(s)
                     out += Row(0, s.id, sessionRowSig(s, liveChats.contains(s.id), images, files, deletingIds.contains(s.id)) +
-                        "|" + metaLine(s, files, System.currentTimeMillis()))
+                        "|" + metaLine(s, files, System.currentTimeMillis()) + if (s.id == dictatingChat) "|dict" else "")
                 }
                 1 -> out += Row(1, e.imp!!.id, listOf(e.imp.title, e.imp.updatedAt, e.imp.messageCount).joinToString("|"))
                 2 -> out += Row(2, "h:" + e.label, e.label)
-                4 -> out += Row(4, "banner:" + e.session!!.id, e.label + "|" + e.session.title)
+                4 -> out += Row(4, "banner:" + e.session!!.id, e.label + "|" + e.session.title + "|" + ListCards.bannerCard(e.session))
                 5 -> out += Row(5, "archived", e.label)
-                else -> out += Row(3, "brief:" + e.session!!.id, e.label)
+                else -> out += Row(3, "card:" + e.session!!.id, e.card.toString())
             }
         }
         return out
@@ -311,7 +321,7 @@ class SessionAdapter(
         val inf = LayoutInflater.from(p.context)
         return when (vt) {
             2, 5 -> HeaderVH(inf.inflate(R.layout.item_section, p, false))
-            3 -> BriefVH(inf.inflate(R.layout.item_brief, p, false))
+            3 -> CardVH(inf.inflate(R.layout.item_rich_card, p, false))
             4 -> BannerVH(inf.inflate(R.layout.item_banner, p, false))
             else -> VH(inf.inflate(R.layout.item_session, p, false))
         }
@@ -333,17 +343,22 @@ class SessionAdapter(
                 (holder as HeaderVH).label.text = e.label + "  ›"
                 holder.itemView.setOnClickListener { onOpenArchived() }
             }
-            3 -> {
-                val s = e.session!!
-                (holder as BriefVH).text.text = e.label
-                holder.itemView.setOnClickListener { onOpen(s) }
-            }
+            3 -> bindCard(holder as CardVH, e.session!!, e.card!!)
             4 -> {
                 val s = e.session!!
                 val (age, why) = e.label.split("\n", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
                 val b = holder as BannerVH
-                b.kicker.text = "Needs you · $age"
-                b.title.text = s.title
+                // An alert that carried a card names and colours the banner; otherwise it keeps its own look.
+                val card = ListCards.bannerCard(s)
+                val ctx = holder.itemView.context
+                val bg = card?.let { ListCards.color(it.accent) } ?: androidx.core.content.ContextCompat.getColor(ctx, R.color.t_banner)
+                (holder.itemView as com.google.android.material.card.MaterialCardView).setCardBackgroundColor(bg)
+                (b.open as? com.google.android.material.button.MaterialButton)?.let {
+                    it.setTextColor(bg)
+                    it.text = card?.button?.ifBlank { null } ?: "Open"
+                }
+                b.kicker.text = "${card?.title?.ifBlank { null } ?: "Needs you"} · $age"
+                b.title.text = if (s.incognito) "${Incognito.MARK} ${s.title}" else s.title
                 b.sub.text = why
                 b.sub.visibility = if (why.isBlank()) View.GONE else View.VISIBLE
                 b.open.setOnClickListener { onOpen(s) }
@@ -352,6 +367,35 @@ class SessionAdapter(
             1 -> bindImport(holder as VH, e.imp!!)
             else -> bindChat(holder as VH, e.session!!)
         }
+    }
+
+    private fun bindCard(h: CardVH, s: ChatSession, c: ListCards.Item) {
+        val bg = ListCards.color(c.accent)
+        h.card.setCardBackgroundColor(bg)
+        h.icon.setImageDrawable(ListCards.icon(c.icon))
+        val chat = if (s.incognito) "${Incognito.MARK} ${s.title}" else s.title
+        h.kicker.text = "${c.label.ifBlank { chat }} · ${needsYouAge(c.ts, System.currentTimeMillis())}"
+        h.summary.text = c.summary.ifBlank { chat }
+        h.detail.text = c.detail
+        h.detail.visibility = if (c.detail.isBlank()) View.GONE else View.VISIBLE
+        h.open.text = c.button.ifBlank { "Open" }
+        h.open.setTextColor(bg)
+        h.open.setOnClickListener { onOpen(s) }
+        h.itemView.setOnClickListener { onOpen(s) }
+        h.itemView.setOnLongClickListener {
+            selectionMode = true
+            selectedIds.add(s.id)
+            rebuild()
+            onSelectionChanged(selectionCount())
+            true
+        }
+    }
+
+    /** Selection hides the cards, so entering or leaving it rebuilds the entries, not just rebinds them. */
+    private fun rebuild() {
+        entries = buildEntries()
+        renderedRows = rows()
+        notifyDataSetChanged()
     }
 
     private fun bindChat(h: VH, s: ChatSession) {
@@ -366,7 +410,7 @@ class SessionAdapter(
         h.itemView.alpha = 1f
         h.menu.visibility = View.VISIBLE
         h.itemView.contentDescription = null
-        h.title.text = s.title
+        h.title.text = if (s.incognito) "${Incognito.MARK} ${s.title}" else s.title
         h.pin.visibility = if (s.pinned) View.VISIBLE else View.GONE
         // Delete in flight: dimmed row with a Deleting state, menu hidden
         // so a second tap cannot re-fire. Takes precedence over the live
@@ -385,7 +429,17 @@ class SessionAdapter(
         // placeholder for late-`done` recovery but earns no row. Recycled
         // rows reset both branches.
         val live = liveChats.contains(s.id)
-        if (waiting && !live) {
+        // Continue in…: a destination chat still setting up (or failed to) says so instead of a preview.
+        val hoState = Handoff.state(s)
+        val hoLine = Handoff.preview(hoState, s)
+        if (hoLine != null && hoState != Handoff.State.READY && hoState != Handoff.State.NONE) {
+            h.preview.text = hoLine
+            h.preview.setTextColor(if (hoState == Handoff.State.FAILED) warn
+                else androidx.core.content.ContextCompat.getColor(h.itemView.context, R.color.t_ok))
+        } else if (s.id == dictatingChat) {
+            h.preview.text = "listening…"
+            h.preview.setTextColor(androidx.core.content.ContextCompat.getColor(h.itemView.context, R.color.t_ok))
+        } else if (waiting && !live) {
             h.preview.text = cleanPreview(s.needsYou, 90)
             h.preview.setTextColor(warn)
         } else if (live) {
@@ -404,6 +458,8 @@ class SessionAdapter(
                     "voice note" + if (last.durationSec > 0)
                         " · %d:%02d".format(last.durationSec / 60, last.durationSec % 60) else ""
                 last.attachment != null -> "📎 ${last.text.ifBlank { "attachment" }}"
+                hoLine != null -> hoLine
+                last.card.isNotBlank() && RichCard.preview(last.card, last.text) != null -> RichCard.preview(last.card, last.text)!!
                 else -> cleanPreview(last.text).ifBlank { "no messages yet" }
             }
         }
@@ -446,7 +502,7 @@ class SessionAdapter(
             if (!selectionMode) {
                 selectionMode = true
                 selectedIds.add(s.id)
-                notifyDataSetChanged()
+                rebuild()
                 onSelectionChanged(selectedIds.size)
             } else showMenu(h.menu, s)
             true
@@ -483,7 +539,7 @@ class SessionAdapter(
             if (!selectionMode) {
                 selectionMode = true
                 selectedImports.add(imp.id)
-                notifyDataSetChanged()
+                rebuild()
                 onSelectionChanged(selectionCount())
             } else importMenu(h.menu, imp)
             true
@@ -505,6 +561,7 @@ class SessionAdapter(
             (if (s.pinned) "Unpin" else "Pin") to { onPin(s) },
             (if (archivedOf(s)) "Move to Recent" else "Archive") to { onArchive(s) },
             "Fork" to { onFork(s) },
+            "Continue in…" to { onContinueIn(s) },
             "Delete" to { onDelete(s) },
         ))
     }

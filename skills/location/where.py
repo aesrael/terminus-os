@@ -10,6 +10,7 @@
 Exit 0 on an answer (including SILENT), 2 when the phone can't be asked and nothing is known, 3 when
 location permission is still needed (the phone has shown the user an "Allow location" notification).
 `near` never fails a tick: phone unreachable = SILENT; permission missing = one line saying so.
+source:"browser" in an answer means an open web app tab replied because the phone didn't; `near` ignores it.
 """
 import argparse
 import json
@@ -28,7 +29,7 @@ def fetch(max_age=None, wait=20):
     req = urllib.request.Request(BASE + "/api/location" + q,
                                  headers={"Authorization": "Bearer " + open(TOKEN_FILE).read().strip()})
     try:
-        with urllib.request.urlopen(req, timeout=wait + 10) as r:
+        with urllib.request.urlopen(req, timeout=wait + 20) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
         try:
@@ -71,6 +72,10 @@ def main():
             print(f"Can't watch for {a.name}: location isn't allowed for Terminus yet. Tap the 'Allow location' notification, then ask again.")
         else:
             print("SILENT")
+        return 0
+    # A watcher is about the owner moving: a computer's position must not trip it.
+    if a.cmd == "near" and fix.get("source") == "browser":
+        print("SILENT")
         return 0
     if "error" in fix:
         if fix["error"] == "permission_needed":

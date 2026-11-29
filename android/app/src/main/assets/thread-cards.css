@@ -38,6 +38,9 @@ pre{position:relative;border:1px solid rgba(128,128,128,.28);border-radius:12px}
 .mapcard .leaflet-control-attribution{font-size:9px}
 .mapask{display:inline-block;font-size:12px;margin:-2px 0 8px;opacity:.8;text-decoration:underline;cursor:pointer}
 .mapcard .maplabel{font-size:11px;padding:1px 6px;border-radius:8px}
+.mapfact{display:inline-block;font-size:13px;font-weight:600;margin:8px 0 -2px;padding:3px 10px;border-radius:999px;background:rgba(47,128,237,.14);color:#2f80ed}
+.mapdir{display:inline-block;font-size:13px;margin:-2px 12px 8px 0;color:#2f80ed;text-decoration:none;cursor:pointer}
+.mapdir::before{content:'➜ '}
 
 /* Background jobs: one quiet line each (ChatMarkdown bgline). */
 /* Job tag on the reply's "Completed ▸" row (thread-ui.js), lines under it on tap. */
@@ -72,3 +75,33 @@ pre{position:relative;border:1px solid rgba(128,128,128,.28);border-radius:12px}
 /* Room under the last message so the chip never covers it. */
 body.has-bgchip{padding-bottom:40px}
 #bgchip .bgspin{width:9px;height:9px;border-radius:50%;border:1.5px solid currentColor;border-right-color:transparent;animation:bgspin 1s linear infinite}
+
+/* Continue in…: the seed turn shows as a card; while its reply is pending the typing row says what is happening. */
+.hocard .hohead{font-weight:600;font-size:14px}
+.hocard .hosub{font-size:12px;opacity:.7;margin-top:3px}
+.hodet summary{font-size:12px;opacity:.7;cursor:pointer;margin-top:6px}
+.hopre{white-space:pre-wrap;word-break:break-word;font-size:11px;line-height:1.35;max-height:320px;overflow:auto;margin:6px 0 0}
+.row.user.handoff + .row.typing .prow{font-size:0}
+.row.user.handoff + .row.typing .prow::after{content:'Setting up context…';font-size:14px;opacity:.75}
+
+/* Rich cards (RichCard.kt): structured deliveries such as Heads up. Calm and compact: the accent only tints
+   the icon and label (and the edge of a high-priority card); groups are spaced, not boxed. */
+.acc-slate{--acc:#7A8794}.acc-sage{--acc:#6F9A7E}.acc-amber{--acc:#B8893A}.acc-clay{--acc:#B86A4B}
+.acc-blue{--acc:#5B87B8}.acc-plum{--acc:#8A6FA6}.acc-rose{--acc:#B56A7C}
+.row.rcard{border:1px solid rgba(127,127,127,.26);background:rgba(127,127,127,.05);border-radius:14px;padding:11px 14px 12px}
+.row.rcard.pri-high{border-color:var(--acc)}
+.row.rcard.pri-low{opacity:.88}
+.rchead{display:flex;align-items:center;gap:7px}
+.rcic{width:16px;height:16px;flex:none;fill:none;stroke:var(--acc);stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.rclab{font-size:11.5px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--acc)}
+.rcmeta{margin-left:auto;font-size:12px;opacity:.55;white-space:nowrap}
+.rcsum{font-size:15.5px;font-weight:500;line-height:1.42;margin:7px 0 0}
+.rcsum p,.rcintro p{margin:0}
+.rcintro{font-size:14.5px;opacity:.85;margin-top:6px}
+.rcgrp{margin-top:12px}
+.rcglab{font-size:11px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;opacity:.55;margin-bottom:3px}
+.rcgrp ul,.rcgrp ol{margin:0;padding-left:18px}
+.rcgrp li{margin:4px 0;font-size:14.5px;line-height:1.42}
+.rcgrp p{margin:3px 0;font-size:14.5px}
+.rcacts{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:11px}
+.rcacts a{font-size:13px;font-weight:600;color:var(--acc);text-decoration:none}

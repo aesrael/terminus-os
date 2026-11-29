@@ -23,6 +23,7 @@ internal fun MainActivity.threadMenuDialog() {
         ),
         SelectRow("Export chat", "save as a text file", action = { exportChat(s) }),
         SelectRow("Fork", "copy history to a new chat", action = { forkChat(s.id, null) }),
+        SelectRow("Continue in…", "carry this chat's context to Codex, Claude, OpenCode…", action = { chooseContinueIn(s.id) }),
         SelectRow("Set goal", goalState.ifBlank { "loop until done" }, action = { goalDialog() }),
         SelectRow("Delete", action = { deleteSessionNow(s) }),
     ))

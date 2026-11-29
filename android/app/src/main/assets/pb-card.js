@@ -62,6 +62,18 @@ function step(t,base,j,fs,d){
   if(el.classList.contains('pbo')!==open)el.classList.toggle('pbo',open);
   return el;
 }
+/* Sites visited → their icons in the globe slot (up to 3, overlapped); the globe stays if none load. */
+function favs(g,hosts){
+  var B=window.TerminusMap;if(!g||!hosts||!hosts.length||!B||!B.siteIcon)return;
+  var box=document.createElement('span');box.className='pbfavs';var n=0;
+  hosts.slice(0,3).forEach(function(h){
+    var u=B.siteIcon(String(h));if(!u)return;
+    var im=document.createElement('img');im.className='pbfav';im.alt='';im.referrerPolicy='no-referrer';
+    im.onerror=function(){if(im.parentNode)im.parentNode.removeChild(im);if(!box.querySelector('img')&&box.parentNode){g.textContent='🌐';g.classList.remove('pbhasfav');}};
+    im.src=u;box.appendChild(im);n++;
+  });
+  if(n){g.textContent='';g.appendChild(box);g.classList.add('pbhasfav');}
+}
 window.__pbh=function(){
   var c=document.querySelectorAll('.pbcard[data-f]'),i;
   for(i=0;i<c.length;i++){
@@ -74,6 +86,7 @@ window.__pbh=function(){
       if(base>0)d.appendChild(mk('span','pbmore','+'+base+' earlier steps'));
       for(j=0;j<o.steps.length;j++){var t=o.steps[j];t.sh=[];d.appendChild(step(t,base,j,-1,d));}
       setText(k.querySelector('.pbstage'),o.n>0?'Ended · '+o.n+(o.n===1?' step':' steps'):'Ended');
+      favs(k.querySelector('.pbglobe'),o.h);
     }catch(e){}
   }
 };

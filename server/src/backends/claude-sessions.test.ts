@@ -14,14 +14,14 @@ function fakeHome(folders: string[]): string {
 }
 
 test("session dirs cover every project folder, terminus first", () => {
-  const home = fakeHome(["-Users-x-Desktop", "-Users-x-Desktop-Drift", "-Users-x", "-private-tmp"]);
+  const home = fakeHome(["-Users-x-Desktop", "-Users-x-Desktop-example-project", "-Users-x", "-private-tmp"]);
   const dirs = claudeSessionDirs(home, "/home/user/work/terminus").map((d) => d.split("/").pop());
   assert.equal(dirs[0], "-home-user-work-terminus");
-  assert.deepEqual(new Set(dirs.slice(1)), new Set(["-Users-x-Desktop", "-Users-x-Desktop-Drift", "-Users-x", "-private-tmp"]));
+  assert.deepEqual(new Set(dirs.slice(1)), new Set(["-Users-x-Desktop", "-Users-x-Desktop-example-project", "-Users-x", "-private-tmp"]));
 });
 
 test("session file is found in whichever folder holds it", () => {
-  const home = fakeHome(["-Users-x-Desktop-Drift", "-private-tmp"]);
+  const home = fakeHome(["-Users-x-Desktop-example-project", "-private-tmp"]);
   const holder = join(home, ".claude", "projects", "-private-tmp", `${ID}.jsonl`);
   writeFileSync(holder, "{}\n");
   const dirs = claudeSessionDirs(home, "/home/user/work/terminus");
@@ -34,10 +34,10 @@ test("session cwd comes from the first line that carries one, skipping a cut-off
   const file = join(dir, `${ID}.jsonl`);
   writeFileSync(file, [
     '{"type":"queue-operation"}',
-    '{"type":"user","cwd":"/Users/x/Desktop/Drift","message":{}}',
+    '{"type":"user","cwd":"/Users/x/Desktop/example-project","message":{}}',
     "",
   ].join("\n"));
-  assert.equal(claudeSessionCwd(file), "/Users/x/Desktop/Drift");
+  assert.equal(claudeSessionCwd(file), "/Users/x/Desktop/example-project");
   const bare = join(dir, "bare.jsonl");
   writeFileSync(bare, '{"type":"mode"}\n');
   assert.equal(claudeSessionCwd(bare), "");

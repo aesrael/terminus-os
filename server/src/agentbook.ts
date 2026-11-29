@@ -68,6 +68,11 @@ export function sweepOldBooks(now = Date.now()): number {
 }
 let swept = false;
 
+/** The chat's book as written by the agent ("" when none). Read-only; used by Continue in… hand-offs. */
+export function readBook(backend: string, chatId: string): string {
+  try { return readFileSync(bookFile(backend, chatId), "utf8").trim(); } catch { return ""; }
+}
+
 /** Drop the book with its chat. */
 export function forgetBook(backend: string, chatId: string): void {
   states.delete(chatId);
@@ -95,7 +100,7 @@ export function agentbookPrefix(backend: string, chatId: string, used: number, c
   const lines: string[] = [];
   if (s.afterCompaction) {
     s.afterCompaction = false;
-    lines.push(text ? `Context was just compacted. Your agentbook:\n${text}` : "Context was just compacted. Agentbook is empty; record what matters now.");
+    lines.push(text ? `Context was just compacted. Your agentbook:\n${text}\nDon't recite the agentbook back. Use it silently and mention only what bears on the last conversation.` : "Context was just compacted. Agentbook is empty; record what matters now.");
   }
   if (compactAt > 0 && used >= compactAt * NEAR_FRACTION && !s.nearNudged) {
     s.nearNudged = true;

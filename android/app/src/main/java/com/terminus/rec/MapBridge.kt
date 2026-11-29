@@ -19,6 +19,16 @@ class MapBridge(private val ctx: Context, private val prefs: Prefs, private val 
         return "$base/terminus/_tiles/{z}/{x}/{y}.png?token=" + android.net.Uri.encode(LinkToken.forUrl(ctx, prefs))
     }
 
+    /** A site's icon through the Mac (server site-icons.ts), so no favicon service sees the browsing; "" when
+     *  there is no server or the host isn't a plain DNS name. */
+    @JavascriptInterface
+    fun siteIcon(host: String): String {
+        val base = prefs.serverUrl().trimEnd('/')
+        val h = host.lowercase().removePrefix("www.")
+        if (base.isBlank() || !h.matches(Regex("[a-z0-9.-]{3,253}")) || !h.contains('.')) return ""
+        return "$base/terminus/_icons/$h?token=" + android.net.Uri.encode(LinkToken.forUrl(ctx, prefs))
+    }
+
     @JavascriptInterface
     fun canLocate(): Boolean = PhoneLocation.hasForeground(ctx)
 
@@ -48,7 +58,23 @@ class MapBridge(private val ctx: Context, private val prefs: Prefs, private val 
         try { ctx.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
     }
 
+    /** "Directions" tapped: open turn-by-turn in Google Maps (its app when installed, else the browser). */
+    @JavascriptInterface
+    fun openDirections(lat: Double, lng: Double, mode: String) {
+        val m = directionsUrl(lat, lng, mode) ?: return
+        try { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(m)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
+    }
+
     companion object {
+        val DIRECTION_MODES = setOf("walking", "driving", "transit", "bicycling")
+
+        /** Pure (unit-tested): the Google Maps directions URL from the owner's location to a point. */
+        fun directionsUrl(lat: Double, lng: Double, mode: String): String? {
+            if (!lat.isFinite() || !lng.isFinite() || kotlin.math.abs(lat) > 90 || kotlin.math.abs(lng) > 180) return null
+            val m = mode.lowercase().takeIf { it in DIRECTION_MODES } ?: "walking"
+            return "https://www.google.com/maps/dir/?api=1&destination=$lat,$lng&travelmode=$m"
+        }
+
         /** Pure (unit-tested): a ```map block's JSON → the card's normalised JSON, or null when it isn't a
          *  usable map (the block then renders as plain code). Places need finite lat/lng in range; at most 25. */
         fun normalise(raw: String): String? {
@@ -82,6 +108,15 @@ class MapBridge(private val ctx: Context, private val prefs: Prefs, private val 
             }
             val z = o.optInt("zoom", 0)
             if (z in 3..19) r.put("zoom", z)
+            // fact: one short headline shown as a pill above the map ("Walking · 9 min").
+            o.optString("fact").trim().take(40).takeIf { it.isNotBlank() }?.let { r.put("fact", it) }
+            // directions: a mode; the card gets a "Directions" link to the first place (else the route's end).
+            val mode = o.optString("directions").trim().lowercase()
+            val dest = if (out.length() > 0) out.getJSONObject(0).let { doubleArrayOf(it.getDouble("lat"), it.getDouble("lng")) }
+                else if (path.length() >= 2) path.getJSONArray(path.length() - 1).let { doubleArrayOf(it.getDouble(0), it.getDouble(1)) }
+                else null
+            if (mode in DIRECTION_MODES && dest != null) r.put("directions", JSONObject().put("mode", mode).put("lat", dest[0]).put("lng", dest[1])
+                .put("name", if (out.length() > 0) out.getJSONObject(0).optString("name") else ""))
             return r.toString()
         }
     }

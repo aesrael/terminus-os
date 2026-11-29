@@ -30,9 +30,11 @@ everything else works and those titles are simply skipped.
   `tokenFile` in `src/auth.ts`); the app pairs by scanning/entering it once.
   WebViews use short-lived link tokens (`POST /api/link-token`), never the
   master token in URLs.
-- Chat defaults (backend, models, system prompt) persist per device in
-  `.run/chat-defaults.json` via `POST /api/defaults`; a version bump re-seeds
-  new sessions automatically.
+- Chat defaults (backend, models, extra instructions) persist per device in
+  `.run/chat-defaults.json` via `POST /api/defaults`. The stored `systemPrompt`
+  is the owner's extras, appended to the built-in base prompt
+  (`src/system-prompt.ts`), never a replacement; a base change reaches every
+  new chat, and a `SEED_BASE` bump re-seeds new sessions automatically.
 
 ## API
 

@@ -11,7 +11,7 @@ android {
         applicationId = "com.terminus.rec"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1319
+        versionCode = 1332
         versionName = "2.5.2"
         // App strings are English only; this drops the locale strings that
         // material/appcompat/car ship in resources.arsc.
@@ -56,4 +56,11 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // JVM unit tests can't use Android's stubbed org.json: real jar, tests only.
     testImplementation("org.json:json:20231013")
+}
+
+// The web app draws threads with this app's own renderer (WebRender.kt in the test sources, run by the
+// server). tools/build-webrender.sh packages what this prints.
+tasks.register("webRenderClasspath") {
+    dependsOn("compileDebugUnitTestKotlin", "processDebugUnitTestJavaRes")
+    doLast { println("CLASSPATH=" + (project.tasks.getByName("testDebugUnitTest") as Test).classpath.asPath) }
 }

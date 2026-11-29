@@ -45,7 +45,7 @@ describe("mapSessionEntries", () => {
 describe("cleanSessionID", () => {
   it("accepts ses_-shaped ids, trimmed", () => {
     assert.equal(cleanSessionID("ses_abc123"), "ses_abc123");
-    assert.equal(cleanSessionID("  ses_f21be1bbdffebJAajyJWUhQ0Ib  "), "ses_f21be1bbdffebJAajyJWUhQ0Ib");
+    assert.equal(cleanSessionID("  ses_0123456789abcdefABCDEF0123  "), "ses_0123456789abcdefABCDEF0123");
   });
 
   it("blanks absent and malformed input — never a lookup", () => {

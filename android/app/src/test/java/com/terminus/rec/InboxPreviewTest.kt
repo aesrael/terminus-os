@@ -5,8 +5,8 @@ import org.junit.Test
 
 class InboxPreviewTest {
     @Test fun `brief preview is the day line plus money when there is one`() {
-        val b = "# 🌅 Wed 28 Oct\nDry and mild; standup 09:00, Budget day.\n\n**Money:** Trade MRNA at open, exit +8% · Trim nothing\n\n## ☀️ YOUR DAY"
-        assertEquals("Dry and mild; standup 09:00, Budget day. · 💷 Trade MRNA at open, exit +8% · Trim nothing", inboxPreview(b))
+        val b = "# 🌅 Wed 28 Oct\nDry and mild; standup 09:00, library day.\n\n**Money:** Renew the pass today · Nothing else\n\n## ☀️ YOUR DAY"
+        assertEquals("Dry and mild; standup 09:00, library day. · 💷 Renew the pass today · Nothing else", inboxPreview(b))
     }
 
     @Test fun `quiet money day shows only the day line`() {

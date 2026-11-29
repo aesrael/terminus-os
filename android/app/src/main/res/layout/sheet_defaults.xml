@@ -93,12 +93,12 @@
                     <TextView
                         android:layout_width="0dp" android:layout_weight="1"
                         android:layout_height="wrap_content"
-                        android:text="System prompt" android:textSize="@dimen/ts_small"
+                        android:text="Extra instructions" android:textSize="@dimen/ts_small"
                         android:textColor="@color/t_ink" />
                     <TextView
                         android:id="@+id/defPromptPreview"
                         android:layout_width="wrap_content" android:layout_height="wrap_content"
-                        android:text="built-in" android:textSize="@dimen/ts_caption"
+                        android:text="none" android:textSize="@dimen/ts_caption"
                         android:textColor="@color/t_muted" />
                     <TextView
                         android:id="@+id/defPromptChevron"
@@ -114,7 +114,7 @@
                     android:layout_marginBottom="12dp" android:background="@drawable/field_bg"
                     android:padding="12dp" android:textSize="@dimen/ts_small"
                     android:textColor="@color/t_ink" android:textColorHint="@color/t_muted"
-                    android:hint="Blank = built-in seed" android:gravity="top"
+                    android:hint="Added after the built-in prompt" android:gravity="top"
                     android:inputType="textMultiLine|textCapSentences"
                     android:imeOptions="actionDone" />
             </LinearLayout>
@@ -208,6 +208,18 @@
                         android:layout_height="wrap_content">
                         <TextView style="@style/SettingsRowLabel" android:text="Chat sound" />
                         <TextView android:id="@+id/defSoundValue" style="@style/SettingsRowValue" android:text="system default" />
+                    </LinearLayout>
+                    <TextView style="@style/SettingsRowArrow" android:text="›" />
+                </LinearLayout>
+                <View android:layout_width="match_parent" android:layout_height="1dp"
+                    android:layout_marginStart="14dp" android:background="@color/t_line" />
+                <LinearLayout android:id="@+id/defQuietRow" style="@style/SettingsCardRow">
+                    <LinearLayout
+                        android:orientation="vertical"
+                        android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="wrap_content">
+                        <TextView style="@style/SettingsRowLabel" android:text="Quiet hours" />
+                        <TextView android:id="@+id/defQuietValue" style="@style/SettingsRowValue" android:text="off" />
                     </LinearLayout>
                     <TextView style="@style/SettingsRowArrow" android:text="›" />
                 </LinearLayout>

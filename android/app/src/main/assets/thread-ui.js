@@ -82,6 +82,14 @@
   function draw(el){
     var cfg; try{cfg=JSON.parse(el.getAttribute('data-map'));}catch(e){return;}
     var url=B.tileUrl(); if(!url){el.textContent='Map unavailable: no server set';return;}
+    // Headline pill above the card and a Directions link below it; both text-only (agent-written strings).
+    if(cfg.fact){var f=document.createElement('div');f.className='mapfact';f.textContent=cfg.fact;el.parentNode.insertBefore(f,el);}
+    if(cfg.directions&&B.openDirections){
+      var d=cfg.directions,a=document.createElement('a');a.className='mapdir';
+      a.textContent=(d.mode==='driving'?'Driving':d.mode==='transit'?'Transit':d.mode==='bicycling'?'Cycling':'Walking')+' directions'+(d.name?' to '+d.name:'');
+      a.onclick=function(ev){ev.preventDefault();B.openDirections(d.lat,d.lng,d.mode);};
+      el.parentNode.insertBefore(a,el.nextSibling);
+    }
     var map=L.map(el,{zoomControl:true,attributionControl:true,scrollWheelZoom:false});
     L.tileLayer(url,{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
     var pts=[];

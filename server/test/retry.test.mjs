@@ -16,6 +16,9 @@ import {
   promptLandedInList,
   promptWithBackoff,
   historyFromMessages,
+  historyLimit,
+  newestMessages,
+  newestRows,
 } from "../dist/opencode-proxy.js";
 
 const txt = (text) => ({ type: "text", text });
@@ -450,5 +453,33 @@ describe("pickReplyFromList long overlap", () => {
     const forA = pickReplyFromList(data, 0, settledToB, "tA");
     assert.equal(forA?.text, "A answer");
     assert.equal(forA?.messageID, "mA");
+  });
+});
+
+describe("history paging", () => {
+  const session = Array.from({ length: 450 }, (_, i) => ({ id: `m${449 - i}` }));
+  const asked = [];
+  const list = async (q) => {
+    asked.push(q);
+    const from = Number(q.cursor ?? 0);
+    const data = session.slice(from, from + q.limit);
+    return { data, cursor: { next: String(from + data.length) } };
+  };
+  it("asks once for the usual amount, as before", async () => {
+    asked.length = 0;
+    const r = await newestMessages(list, "s", 200, "user");
+    assert.deepEqual(asked, [{ sessionID: "s", limit: 200, type: "user", order: "desc" }]);
+    assert.deepEqual([r.data.length, r.more], [200, true]);
+  });
+  it("follows the cursor in pages OpenCode accepts, until there is no more", async () => {
+    asked.length = 0;
+    const r = await newestMessages(list, "s", 600, "user");
+    assert.deepEqual(asked.map((q) => [q.limit, q.cursor, q.order]), [[200, undefined, "desc"], [200, "200", undefined], [200, "400", undefined]]);
+    assert.deepEqual([r.data.length, r.more, r.data.at(-1).id], [450, false, "m0"]);
+  });
+  it("clamps what a client asks for and says when older rows exist", () => {
+    assert.deepEqual([historyLimit(null), historyLimit("50"), historyLimit("400"), historyLimit("999999"), historyLimit("x")], [200, 200, 400, 5000, 200]);
+    assert.deepEqual(newestRows([1, 2, 3], 2), { messages: [2, 3], more: true });
+    assert.deepEqual(newestRows([1, 2], 2), { messages: [1, 2], more: false });
   });
 });

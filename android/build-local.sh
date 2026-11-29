@@ -26,7 +26,7 @@ GRADLE_BIN="/tmp/gradle-8.7/bin/gradle"
 if [[ ! -x "$GRADLE_BIN" ]]; then
   # /tmp wipes on reboot — fall back to the committed wrapper instead of
   # failing (a failed build must never leave a stale APK to be staged).
-  GRADLE_BIN="$(dirname "$0")/gradlew"
+  GRADLE_BIN="$(cd "$(dirname "$0")" && pwd)/gradlew"
 fi
 if [[ ! -x "$GRADLE_BIN" && ! -f "$GRADLE_BIN" ]]; then
   echo "gradle 8.7 missing at /tmp/gradle-8.7 and no wrapper present:"
@@ -37,3 +37,6 @@ cd "$(dirname "$0")"
 "$GRADLE_BIN" assembleDebug --no-daemon
 APK="app/build/outputs/apk/debug/app-debug.apk"
 echo "APK: $(pwd)/$APK"
+# The web app draws threads with the app's renderer: repackage it so both stay the same (a running server
+# picks it up on the next thread). A failure here doesn't affect the APK.
+"$PWD/../tools/build-webrender.sh" || echo "web renderer not rebuilt: run tools/build-webrender.sh" >&2

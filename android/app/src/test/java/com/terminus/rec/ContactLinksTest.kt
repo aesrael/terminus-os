@@ -13,8 +13,8 @@ class ContactLinksTest {
     }
 
     @Test fun `uk national and international numbers become tel links`() {
-        val out = html("Call 01268 123456 or +44 7700 900123.")
-        assertTrue(out, out.contains("<a href=\"tel:01268123456\">01268 123456</a>"))
+        val out = html("Call 01632 960123 or +44 7700 900123.")
+        assertTrue(out, out.contains("<a href=\"tel:01632960123\">01632 960123</a>"))
         assertTrue(out, out.contains("<a href=\"tel:+447700900123\">+44 7700 900123</a>"))
     }
 
@@ -32,8 +32,8 @@ class ContactLinksTest {
     }
 
     @Test fun `backticked contacts still become links`() {
-        val out = html("Ring `01268 123456`, mail `a_b@x.com` or open `https://example.com/a?x=1&y=2`.")
-        assertTrue(out, out.contains("<a href=\"tel:01268123456\">01268 123456</a>"))
+        val out = html("Ring `01632 960123`, mail `a_b@x.com` or open `https://example.com/a?x=1&y=2`.")
+        assertTrue(out, out.contains("<a href=\"tel:01632960123\">01632 960123</a>"))
         assertTrue(out, out.contains("<a href=\"mailto:a_b@x.com\">a_b@x.com</a>"))
         assertTrue(out, out.contains("href=\"https://example.com/a?x=1&amp;y=2\">"))
         assertFalse(out, out.contains("<code>"))
@@ -44,8 +44,8 @@ class ContactLinksTest {
     }
 
     @Test fun `explicit tel markdown link renders`() {
-        val out = html("[Call the garage](tel:+441268123456)")
-        assertTrue(out, out.contains("<a href=\"tel:+441268123456\">Call the garage</a>"))
+        val out = html("[Call the library](tel:+441632960123)")
+        assertTrue(out, out.contains("<a href=\"tel:+441632960123\">Call the library</a>"))
     }
 
     @Test fun `tap targets the webview cannot load are recognised`() {
@@ -58,7 +58,7 @@ class ContactLinksTest {
 
     @Test fun `holding a link copies what a person would paste`() {
         assertEquals("+447700900123", copyTextFor("tel:+447700900123"))
-        assertEquals("01268123456", copyTextFor("tel:01268123456"))
+        assertEquals("01632960123", copyTextFor("tel:01632960123"))
         assertEquals("john_smith@example.co.uk", copyTextFor("mailto:john_smith@example.co.uk"))
         assertEquals("a@b.com", copyTextFor("mailto:a@b.com?subject=hi"))
         assertEquals("https://example.com/a?x=1", copyTextFor("https://example.com/a?x=1"))
@@ -78,7 +78,7 @@ class ContactLinksTest {
 
     @Test fun `phone and email hits copy the bare number and address`() {
         assertEquals("+447700900123", longPressCopy(android.webkit.WebView.HitTestResult.PHONE_TYPE, "+44 7700 900123"))
-        assertEquals("01268123456", longPressCopy(android.webkit.WebView.HitTestResult.PHONE_TYPE, "01268123456"))
+        assertEquals("01632960123", longPressCopy(android.webkit.WebView.HitTestResult.PHONE_TYPE, "01632960123"))
         assertEquals("john_smith@example.co.uk", longPressCopy(android.webkit.WebView.HitTestResult.EMAIL_TYPE, "john_smith@example.co.uk"))
         assertEquals("https://example.com/a", longPressCopy(android.webkit.WebView.HitTestResult.SRC_ANCHOR_TYPE, "https://example.com/a"))
         // An image wrapped in a link reports the IMAGE url: never copy that as the link (the listener asks for the href).

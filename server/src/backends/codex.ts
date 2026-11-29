@@ -55,6 +55,7 @@ import { CodexRpcClient, codexAvailable } from "./codex-rpc.js";
 import { markOwned, readOwned } from "../session-ownership.js";
 import { homedir } from "node:os";
 import { join, normalize, resolve, sep } from "node:path";
+import { cleanSessionPreview } from "../session-preview.js";
 
 /** Opencode-level permission gate for Codex (user-explicit, 2026-10-07).
  *  Codex has no per-path deny lists, so this adapter IS the policy engine:
@@ -572,9 +573,24 @@ export class CodexAdapter implements BackendAdapter {
     this.setupLocks.clear();
   }
 
+  /** In-flight start, shared so concurrent callers get one app-server. Without it two callers racing past the
+   *  `started` check each spawned a child and only the last was kept: the other ran on unowned and never closed. */
+  private starting: Promise<CodexRpcClient> | null = null;
+
   private async client(): Promise<CodexRpcClient> {
     this.lastActivity = Date.now();
     if (this.rpc?.started) return this.rpc;
+    if (this.starting) return this.starting;
+    const pending = this.startClient();
+    this.starting = pending;
+    try {
+      return await pending;
+    } finally {
+      if (this.starting === pending) this.starting = null;
+    }
+  }
+
+  private async startClient(): Promise<CodexRpcClient> {
     const rpc = this.clientFactory();
     rpc.onNotification((method, params) => { this.lastActivity = Date.now(); return this.onNotification(method, params); });
     rpc.onRequest((method, params) => { this.lastActivity = Date.now(); return this.onRequest(method, params); });
@@ -599,7 +615,13 @@ export class CodexAdapter implements BackendAdapter {
         this.emitTo(rec, { type: "turn.failed", turnId: rec.terminusTurnId, code: "process_exited", message: "Codex backend died mid-turn", retryable: false });
       }
     });
-    await rpc.start();
+    try {
+      await rpc.start();
+    } catch (e) {
+      // A child that spawned but failed initialize is nobody's: close it rather than leave it running.
+      await rpc.close().catch(() => {});
+      throw e;
+    }
     this.rpc = rpc;
     this.startIdleWatch();
     return rpc;
@@ -1288,12 +1310,14 @@ export class CodexAdapter implements BackendAdapter {
         for (const t of data) {
           const remoteSessionId = textOf(t.id);
           if (!remoteSessionId || !owned.has(remoteSessionId)) continue;
+          const preview = cleanSessionPreview(t.preview);
           out.push({
             remoteSessionId,
             // Prefer the explicit name, then Codex’s generated title.
             // preview is the opening prompt, so keep it out of the title path.
             title: textOf(t.name),
             updatedAt: typeof t.updatedAt === "number" ? t.updatedAt : undefined,
+            ...(preview ? { preview } : {}),
           });
         }
         cursor = typeof res?.nextCursor === "string" && res.nextCursor ? res.nextCursor : null;
@@ -1316,15 +1340,15 @@ export class CodexAdapter implements BackendAdapter {
       for (const t of turns as Array<Record<string, unknown>>) {
         const items = Array.isArray(t.items) ? t.items : [];
         for (const it of items as Array<Record<string, unknown>>) {
-          const text = textOf(it.text ?? it.content);
+          // The person's own items are typed userMessage and carry their text as a list of content parts.
+          const role = it.type === "userMessage" || textOf(it.role) === "user" ? "user" : "assistant";
+          const parts = role === "user" && Array.isArray(it.content) ? it.content.map((c) => textOf(asRecord(c).text)).join("") : "";
+          const text = textOf(it.text ?? it.content) || parts;
           if (!text) continue;
-          const role = textOf(it.role) === "user" ? "user" : "assistant";
           messages.push({ role, text });
-          if (messages.length >= (args.limit ?? 200)) break;
         }
-        if (messages.length >= (args.limit ?? 200)) break;
       }
-      return { messages };
+      return { messages: messages.slice(-(args.limit ?? 200)) };
     } catch (e) {
       throw codexError(e, "history");
     }

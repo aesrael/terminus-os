@@ -291,16 +291,19 @@ object OpencodeApi {
         }
     }
 
-    fun postChat(base: String, token: String, chatId: String, sessionID: String?, title: String?, text: String, model: String?, attachments: List<ChatAttachment> = emptyList(), turnId: String? = null, backend: String? = null, effort: String? = null, cwd: String? = null, nativeCommandName: String? = null, steer: Boolean = false, steerRequired: Boolean = false): ChatAccept {
+    fun postChat(base: String, token: String, chatId: String, sessionID: String?, title: String?, text: String, model: String?, attachments: List<ChatAttachment> = emptyList(), turnId: String? = null, backend: String? = null, effort: String? = null, cwd: String? = null, nativeCommandName: String? = null, steer: Boolean = false, steerRequired: Boolean = false, client: String = ""): ChatAccept {
         val payload = JSONObject()
             .put("chatId", chatId)
             .put("text", text)
         if (!backend.isNullOrBlank()) payload.put("backend", backend)
+        if (client.isNotBlank()) payload.put("client", client)
         if (!effort.isNullOrBlank()) payload.put("effort", effort)
         if (!cwd.isNullOrBlank()) payload.put("cwd", cwd)
         if (!nativeCommandName.isNullOrBlank()) payload.put("nativeCommandName", nativeCommandName)
         if (steer) payload.put("steer", true)
         if (steerRequired) payload.put("steerRequired", true)
+        // Incognito chats: the server adds the keep-nothing note to every turn (server incognito.ts).
+        if (ChatStore.incognitoIds.contains(chatId)) payload.put("incognito", true)
         if (!sessionID.isNullOrBlank()) payload.put("sessionID", sessionID)
         if (!title.isNullOrBlank()) payload.put("title", title)
         if (!model.isNullOrBlank()) payload.put("model", model)
@@ -542,6 +545,23 @@ object OpencodeApi {
         return postSessionAction(base, token, "/api/session-delete", sessionID, extras)
     }
 
+    /** Continue in…: the hand-off packet for [targetBackend], built by the server from the source backend's own
+     *  history (server handoff.ts). Throws with the server's message on failure. */
+    fun handoffContext(base: String, token: String, backend: String, sessionID: String, chatId: String, targetBackend: String, title: String, model: String): String {
+        val payload = JSONObject().put("backend", backend).put("sessionID", sessionID).put("chatId", chatId)
+            .put("targetBackend", targetBackend).put("title", title).put("model", model)
+        exec(base) { b ->
+            authed("$b/api/handoff/context", token)
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+        }.use { res ->
+            val body = try { res.body!!.string() } catch (_: Exception) { "" }
+            val o = try { JSONObject(body) } catch (_: Exception) { JSONObject() }
+            if (!res.isSuccessful) throw IOException2(o.optString("message").ifBlank { o.optString("error").ifBlank { "http ${res.code}" } })
+            return o.optString("packet").ifBlank { throw IOException2("empty hand-off") }
+        }
+    }
+
     /** Delete a server-only session with no local chat (import-list delete).
      *  Throws on failure — the row stays (tombstone lifts honestly). */
     fun deleteRemote(base: String, token: String, sessionID: String, backend: String? = null) {
@@ -597,6 +617,14 @@ object OpencodeApi {
                 "running" -> return TurnResult(false, running = true, backend = o.optString("backend", backend ?: ""))
                 else -> return TurnResult(false, backend = o.optString("backend", backend ?: ""))
             }
+        }
+    }
+
+    /** Other clients' messages since [since] (GET /api/sent-turns). Throws on transport failure. */
+    internal fun fetchSentTurns(base: String, token: String, since: Long, client: String): List<SentTurn> {
+        exec(base) { b -> authed("$b/api/sent-turns?since=$since&client=$client", token).get().build() }.use { res ->
+            if (!res.isSuccessful) throw IOException2("sent turns: http ${res.code}")
+            return parseSentTurns(res.body!!.string())
         }
     }
 
@@ -715,14 +743,14 @@ object OpencodeApi {
     @Volatile private var activeStreamCall: okhttp3.Call? = null
     /** Device wake stream (GET /api/wake) for LiveLinkService: `done` and `inbox` events, `: ping` every 90s.
      *  The read deadline is per read, so a dead socket fails within [stallSec]. Caller closes the response. */
-    fun openWake(base: String, token: String, stallSec: Long = 240): Response {
+    fun openWake(base: String, token: String, stallSec: Long = 240, client: String = ""): Response {
         val wakeClient = streamClient.newBuilder().readTimeout(stallSec, TimeUnit.SECONDS).build()
         val primary = base.trimEnd('/')
         val order = listOf(primary) + if (LAN_FALLBACK_ENABLED) listOf(LAN_BASE) else emptyList()
         var lastErr: IOException? = null
         for (b in order.distinct()) {
             try {
-                val res = wakeClient.newCall(authed("$b/api/wake?v=${BuildConfig.VERSION_CODE}", token).get().build()).execute()
+                val res = wakeClient.newCall(authed("$b/api/wake?v=${BuildConfig.VERSION_CODE}&id=$client", token).get().build()).execute()
                 if (!res.isSuccessful) { res.close(); throw IOException2("wake: http ${res.code}") }
                 return res
             } catch (e: IOException) {
@@ -842,6 +870,8 @@ object OpencodeApi {
     data class InboxItem(
         val job: String, val title: String, val body: String, val at: Long, val chat: String = "",
         val kind: String = "", val priority: String = "",
+        /** Rich-card presentation as JSON ("" = none); see RichCard.kt. */
+        val card: String = "",
     )
 
     /** One background job event from the server's per-chat log (seq 0 = an older server without the log). */
@@ -889,6 +919,12 @@ object OpencodeApi {
         }
     }
 
+    /** A delegate worker's live transcript (GET /api/delegate/<id>): (status, body). Throws when unreachable. */
+    fun delegateTranscript(base: String, token: String, id: String): Pair<Int, String> =
+        exec(base) { b -> authed("$b/api/delegate/$id", token).get().build() }.use { res ->
+            res.code to (res.body?.string() ?: "")
+        }
+
     /** Pull inbox entries (GET /api/inbox). job=null → all jobs. Throws. */
     fun fetchInbox(base: String, token: String, job: String?, since: Long): List<InboxItem> {
         val enc = if (!job.isNullOrBlank()) {
@@ -907,6 +943,7 @@ object OpencodeApi {
                     o.optString("chat", ""),
                     o.optString("kind", ""),
                     o.optString("priority", ""),
+                    o.optJSONObject("card")?.toString() ?: "",
                 )
             }.filter { it.job.isNotBlank() && it.at > 0 }
         }

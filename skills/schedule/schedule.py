@@ -25,6 +25,13 @@ FIRED_LOG = os.path.join(STORE_DIR, "fired.log")
 STATE_DIR = os.path.join(STORE_DIR, "state")
 STATE_MAX = 8 * 1024  # bytes; the file rides in every run's prompt, so it stays small
 LOCK_FILE = os.path.join(STORE_DIR, "run-due.lock")
+# Liveness for the watchdog in server/src/schedule-ticker.ts: written when a
+# run-due run takes the lock and again when it finishes.
+HEARTBEAT_FILE = os.path.join(STORE_DIR, "heartbeat.json")
+# A cron/one-shot job later than this fires as normal-but-labelled-late only
+# inside the window; past it, it is logged as missed and surfaced once.
+GRACE_DEFAULT_MIN = 180
+LATE_NOTE_MIN = 5
 OPENCODE_BIN = os.path.expanduser("~/.opencode/bin/opencode")
 CODEX_BIN = "/usr/local/bin/codex"
 CLAUDE_BIN = "/usr/local/bin/claude"
@@ -120,6 +127,8 @@ def run_agent_once(harness, payload, title):
         try:
             out, failed, note = _run_watched(
                 [CLAUDE_BIN, "-p", payload, "--model", CLAUDE_MODEL, "--output-format", "json",
+                 # Scheduled runs must not leave transcripts: the Claude chat list would import them.
+                 "--no-session-persistence",
                  "--permission-mode", "dontAsk",
                  "--allowedTools", CLAUDE_ALLOWED_TOOLS,
                  "--disallowedTools", CLAUDE_DISALLOWED_TOOLS],
@@ -141,7 +150,8 @@ def run_agent_once(harness, payload, title):
     # opencode (legacy path, unchanged)
     try:
         out, failed, note = _run_watched(
-            [OPENCODE_BIN, "run", "--auto", payload], False, WORKDIR, 1500, 240, title)
+            [OPENCODE_BIN, "run", "--auto", "--session", _new_run_session_id(), payload],
+            False, WORKDIR, 1500, 240, title)
         if failed:
             out = "agent job silent for 4 min twice — killed, no output" + note
         elif not out.strip():
@@ -233,7 +243,7 @@ def compute_next(job, now):
     return None
 
 
-def notify(title, body, priority="default", tags=None, chat=None):
+def notify(title, body, priority="default", tags=None, chat=None, card=None):
     """Fire into the Terminus inbox (the only delivery leg).
 
     POST /api/inbox lands as a message in the job's stable
@@ -246,8 +256,29 @@ def notify(title, body, priority="default", tags=None, chat=None):
     os.makedirs(STORE_DIR, exist_ok=True)
     with open(FIRED_LOG, "a") as f:
         f.write(f"[{ts}] {title}\n{full[:4000]}\n---\n")
-    post_inbox(title, full)
+    post_inbox(title, full, chat=chat, priority=priority, card=card)
     print(f"[{ts}] {title}: {short}")
+
+
+def split_card(body, card=None):
+    """A run may restyle its own delivery: a line `CARD={json}` in the output is removed and merged over the
+    job's card (e.g. {"list":"row"} on a quiet day). Bad JSON is dropped with its line. Returns (body, card)."""
+    found, kept = None, []
+    for line in (body or "").splitlines():
+        m = re.match(r"^CARD=(.*)$", line.strip())
+        if not m:
+            kept.append(line)
+            continue
+        try:
+            o = json.loads(m.group(1))
+            if isinstance(o, dict):
+                found = o
+        except ValueError:
+            pass
+    if found is None:
+        return "\n".join(kept).strip(), card
+    merged = {**(card or {}), **found}
+    return "\n".join(kept).strip(), merged if merged.get("type") else {"type": "notice", **merged}
 
 
 def md_headers_for_terminus(body):
@@ -264,7 +295,7 @@ def md_headers_for_terminus(body):
     return "\n".join(out)
 
 
-def post_inbox(title, body, chat=None):
+def post_inbox(title, body, chat=None, priority=None, card=None):
     """Mirror every delivery into the terminus inbox (best-effort).
     Server keeps history per job; the app pulls it into job chats."""
     try:
@@ -275,6 +306,9 @@ def post_inbox(title, body, chat=None):
             "title": title,
             "body": md_headers_for_terminus(body)[:15000],
             **({"chat": chat} if chat else {}),
+            **({"priority": "high", "kind": "event"} if priority == "high" else {}),
+            # Optional rich-card presentation (server cards.ts); the body stays plain markdown.
+            **({"card": card} if isinstance(card, dict) and card.get("type") else {}),
         }).encode()
         req = urllib.request.Request(
             "http://127.0.0.1:9009/api/inbox", data=payload,
@@ -329,23 +363,36 @@ def _list_session_ids():
         return {}
 
 
-def _cleanup_run_sessions(before_ids, run_start_ms, job_name):
-    """Delete top-level sessions created by this run (children cascade).
+_RUN_SESSIONS = []  # ids this process created for opencode runs; cleanup deletes only these
 
-    Only touches ids absent before the run and created at/after run start,
-    so concurrent user chats started earlier are never deleted. Best-effort:
-    logs to stdout, never raises. Set TERMINUS_KEEP_RUN_SESSIONS=1 to keep
-    sessions for post-mortem (timeouts).
+
+def _new_run_session_id():
+    """Opencode-format id (ses_ + 26 alnum) so the run owns its session outright."""
+    import secrets
+    import string
+    alphabet = string.ascii_letters + string.digits
+    sid = "ses_" + "".join(secrets.choice(alphabet) for _ in range(26))
+    _RUN_SESSIONS.append(sid)
+    return sid
+
+
+def _cleanup_run_sessions(job_name):
+    """Delete the opencode session(s) this run created (children cascade).
+
+    Deletes only ids minted by _new_run_session_id, never a before/after diff of
+    the session list: that diff also caught user chats started during the run,
+    and harness=claude jobs (which create no opencode session) swept them too.
+    Best-effort: logs to stdout, never raises. Set TERMINUS_KEEP_RUN_SESSIONS=1
+    to keep sessions for post-mortem (timeouts).
     """
     import os as _os
     if _os.environ.get("TERMINUS_KEEP_RUN_SESSIONS") == "1":
         print(f"cleanup {job_name}: kept (TERMINUS_KEEP_RUN_SESSIONS=1)")
         return
+    owned = list(_RUN_SESSIONS)
+    _RUN_SESSIONS.clear()
     try:
-        after = _list_session_ids()
-        fresh = [sid for sid, created in after.items()
-                 if sid not in before_ids and (created or 0) >= run_start_ms - 5000]
-        for sid in fresh:
+        for sid in owned:
             try:
                 subprocess.run([OPENCODE_BIN, "session", "delete", sid],
                                capture_output=True, text=True,
@@ -353,8 +400,8 @@ def _cleanup_run_sessions(before_ids, run_start_ms, job_name):
             except Exception as e:
                 print(f"cleanup {job_name}: failed to delete {sid[:8]} ({e})",
                       file=sys.stderr)
-        if fresh:
-            print(f"cleanup {job_name}: deleted {len(fresh)} session(s)")
+        if owned:
+            print(f"cleanup {job_name}: deleted {len(owned)} session(s)")
     except Exception as e:
         print(f"cleanup {job_name}: skipped ({e})", file=sys.stderr)
 
@@ -531,7 +578,8 @@ def deliver_sealed(job, title, prio, agent_out, run_start, before_ids):
             f.write(f"agent said (not delivered): {(agent_out or '')[:800]}\n")
     except Exception:
         pass
-    notify(title, body, prio, chat=job.get("chat"))
+    body, card = split_card(body, job.get("card"))
+    notify(title, body, prio, chat=job.get("chat"), card=card)
     return True
 
 
@@ -622,7 +670,7 @@ def run_job(job):
     title = job.get("title", job["name"])
     prio = job.get("priority", "default")
     if kind == "remind":
-        notify(title, payload, prio, chat=job.get("chat"))
+        notify(title, payload, prio, chat=job.get("chat"), card=job.get("card"))
         return True  # alerted — caller may retire on alert
     out, failed = "", False
     state_warn = ""
@@ -687,7 +735,7 @@ def run_job(job):
         if job.get("artifact"):
             sent = deliver_sealed(job, title, prio, out, run_start_ms, before_ids)
             if sent:
-                _cleanup_run_sessions(before_ids, run_start_ms, job.get("name", "?"))
+                _cleanup_run_sessions(job.get("name", "?"))
             return sent
     else:
         print(f"unknown job type: {kind}", file=sys.stderr)
@@ -725,7 +773,9 @@ def run_job(job):
             # helper also runs on unmarked jobs below).
             clean = strip_transcript_lines(clean)
             lines = [l.strip() for l in clean.splitlines() if l.strip()]
-            if not hits:
+            if not hits and lines and lines[-1] == "SILENT":
+                pass  # deliberate SILENT with progress above it: the SILENT branch below logs it
+            elif not hits:
                 # Marker missing = no real output produced. Never push the
                 # raw transcript to the phone; log a short failure instead.
                 ts = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -733,7 +783,7 @@ def run_job(job):
                     f.write(f"[{ts}] {title}: no start-marker found, transcript suppressed ({len(clean)} chars)\n")
                 print(f"[{ts}] {title}: no start-marker, suppressed")
                 if kind == "agent":
-                    _cleanup_run_sessions(before_ids, run_start_ms, job.get("name", "?"))
+                    _cleanup_run_sessions(job.get("name", "?"))
                 return False
         if clean == "SILENT" or (lines and lines[-1] == "SILENT"):
             # job decided nothing is worth interrupting for — log, don't push
@@ -743,7 +793,7 @@ def run_job(job):
                 f.write(f"[{ts}] {title}\nSILENT (suppressed)\n{clean[:500]}\n---\n")
             print(f"[{ts}] {title}: SILENT (suppressed)")
             if kind == "agent":
-                _cleanup_run_sessions(before_ids, run_start_ms, job.get("name", "?"))
+                _cleanup_run_sessions(job.get("name", "?"))
             return False
     if failed:
         # never push a raw agent/TUI transcript: log it, send one short line
@@ -758,11 +808,12 @@ def run_job(job):
         return False
     if state_warn:
         clean += f"\n\n_\u26a0 {state_warn}_"
-    notify(title, clean, prio, chat=job.get("chat"))
+    clean, card = split_card(clean, job.get("card"))
+    notify(title, clean, prio, chat=job.get("chat"), card=card)
     if kind == "agent" and not failed:
         # reuse is broken on headless runs (serve can't continue them), and
         # history lives in fired.log + delivery — delete parent + children now.
-        _cleanup_run_sessions(before_ids, run_start_ms, job.get("name", "?"))
+        _cleanup_run_sessions(job.get("name", "?"))
     return not failed
 
 
@@ -792,6 +843,11 @@ def cmd_add(args):
             print("bad --chat (session id chars: A-Za-z0-9_:-, max 80)", file=sys.stderr)
             return 1
         job["chat"] = args.chat
+    if getattr(args, "card", None):
+        card = parse_card(args.card)
+        if card is None:
+            return 1
+        job["card"] = card
     if getattr(args, "adaptive", False):
         job["adaptive"] = True
     for k in ("artifact", "gate", "receipt_cmd"):
@@ -835,6 +891,41 @@ def cmd_list(_args):
         print(f"• {j['name']}  [{j['type']}]  {spec}{roa}  next: {nxt}")
     for j in retired:
         print(f"• {j['name']}  [retired: {j.get('retire_reason','-')} at {j.get('retired_at','-')}]  fired {j.get('fires',0)}x")
+    return 0
+
+
+def parse_card(raw):
+    """--card JSON → dict with a type, or None (error printed). The server validates fields (cards.ts)."""
+    try:
+        card = json.loads(raw)
+    except ValueError as e:
+        print(f"bad --card JSON: {e}", file=sys.stderr)
+        return None
+    if not isinstance(card, dict) or not re.match(r"^[a-z][a-z0-9-]{0,31}$", str(card.get("type", ""))):
+        print('--card needs an object with a "type" slug, e.g. {"type":"briefing","icon":"bell","accent":"amber"}', file=sys.stderr)
+        return None
+    return card
+
+
+def cmd_card(args):
+    """Set or clear a job's rich-card presentation."""
+    jobs = load_jobs()
+    job = next((j for j in jobs if j["name"] == args.name), None)
+    if job is None:
+        print(f"no job named {args.name!r}", file=sys.stderr)
+        return 1
+    if args.clear:
+        job.pop("card", None)
+    else:
+        if not args.json:
+            print(json.dumps(job.get("card") or {}, indent=2))
+            return 0
+        card = parse_card(args.json)
+        if card is None:
+            return 1
+        job["card"] = card
+    save_jobs(jobs)
+    print(f"{args.name}: card {'cleared' if args.clear else 'set'}")
     return 0
 
 
@@ -889,6 +980,31 @@ def retire_job(job, reason):
     job["retire_reason"] = reason
 
 
+def write_heartbeat(running, since):
+    """Atomic liveness stamp; best-effort, never blocks a run."""
+    try:
+        tmp = HEARTBEAT_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"at": time.time(), "running": running, "since": since,
+                       "pid": os.getpid(),
+                       "by": os.environ.get("TERMINUS_TICK_BY", "launchd")}, f)
+        os.replace(tmp, HEARTBEAT_FILE)
+    except OSError:
+        pass
+
+
+def late_minutes(job, now):
+    """Minutes past next_run for jobs tied to a wall-clock time. Interval
+    jobs (every_min) have no wall-clock promise, so they are never late."""
+    if not (job.get("cron") or job.get("at")) or not job.get("next_run"):
+        return 0.0
+    return max(0.0, (now.timestamp() - job["next_run"]) / 60)
+
+
+def fmt_late(mins):
+    return f"{int(mins)} min" if mins < 120 else f"{mins / 60:.1f} h"
+
+
 def cmd_run_due(_args):
     os.makedirs(STORE_DIR, exist_ok=True)
     with open(LOCK_FILE, "w") as lock:
@@ -897,51 +1013,88 @@ def cmd_run_due(_args):
         except BlockingIOError:
             print("run-due already in progress, skipping")
             return 0
-        jobs = load_jobs()
-        now = datetime.now()
-        changed = False
-        for job in jobs:
-            if job.get("retired_at"):
-                continue  # history only — never fires
-            if job_expired(job, now):
-                notify(job.get("title", job["name"]),
-                       f"schedule ended ({job.get('until') or job.get('max_fires')} reached) — retired.")
-                retire_job(job, f"ended ({job.get('until') or job.get('max_fires')} reached)")
+        started = time.time()
+        write_heartbeat(True, started)
+        try:
+            return _run_due_locked()
+        finally:
+            write_heartbeat(False, started)
+
+
+def _run_due_locked():
+    jobs = load_jobs()
+    now = datetime.now()
+    changed = False
+    missed = []
+    for job in jobs:
+        if job.get("retired_at"):
+            continue  # history only — never fires
+        if job_expired(job, now):
+            notify(job.get("title", job["name"]),
+                   f"schedule ended ({job.get('until') or job.get('max_fires')} reached) — retired.")
+            retire_job(job, f"ended ({job.get('until') or job.get('max_fires')} reached)")
+            changed = True
+            continue
+        if job.get("next_run") and now.timestamp() >= job["next_run"]:
+            late = late_minutes(job, now)
+            title = job.get("title", job["name"])
+            if late > (job.get("grace_min") or GRACE_DEFAULT_MIN):
+                due = datetime.fromtimestamp(job["next_run"]).strftime("%a %d %b %H:%M")
+                ts = now.strftime("%Y-%m-%d %H:%M")
+                with open(FIRED_LOG, "a") as f:
+                    f.write(f"[{ts}] {title}\nMISSED: was due {due}, {fmt_late(late)} late "
+                            f"(grace {job.get('grace_min') or GRACE_DEFAULT_MIN} min) — not run\n---\n")
+                print(f"[{ts}] {title}: missed (due {due})")
+                missed.append(f"{title} — due {due}")
+                if job.get("at"):
+                    retire_job(job, "missed")
+                else:
+                    nxt = compute_next(job, now)
+                    job["next_run"] = nxt.timestamp() if nxt else None
+                    if job["next_run"] is None:
+                        retire_job(job, "no further runs")
                 changed = True
                 continue
-            if job.get("next_run") and now.timestamp() >= job["next_run"]:
-                alerted = run_job(job)
-                job["last_run"] = now.timestamp()
-                job["fires"] = (job.get("fires") or 0) + 1
-                if alerted and job.get("retire_on_alert"):
-                    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
-                    with open(FIRED_LOG, "a") as f:
-                        f.write(f"[{ts}] {job.get('title', job['name'])}\n"
-                                f"retired on alert (first notification sent)\n---\n")
-                    print(f"[{ts}] {job.get('title', job['name'])}: retired on alert")
-                    retire_job(job, "alert sent")
-                elif job.get("at") or job_expired(job, now):
-                    if not job.get("at"):
-                        notify(job.get("title", job["name"]),
-                               "schedule ended — retired.")
-                        retire_job(job, "ended")
-                    else:
-                        retire_job(job, "one-shot fired")
+            to_run = job
+            if late >= LATE_NOTE_MIN:
+                print(f"{title}: running {fmt_late(late)} late")
+                if job["type"] == "remind":
+                    to_run = dict(job, payload=f"(sent {fmt_late(late)} late) {job['payload']}")
+            alerted = run_job(to_run)
+            job["last_run"] = now.timestamp()
+            job["fires"] = (job.get("fires") or 0) + 1
+            if alerted and job.get("retire_on_alert"):
+                ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+                with open(FIRED_LOG, "a") as f:
+                    f.write(f"[{ts}] {job.get('title', job['name'])}\n"
+                            f"retired on alert (first notification sent)\n---\n")
+                print(f"[{ts}] {job.get('title', job['name'])}: retired on alert")
+                retire_job(job, "alert sent")
+            elif job.get("at") or job_expired(job, now):
+                if not job.get("at"):
+                    notify(job.get("title", job["name"]),
+                           "schedule ended — retired.")
+                    retire_job(job, "ended")
                 else:
-                    if job.pop("_jumped", False) and job.get("next_run") \
-                            and job["next_run"] > now.timestamp():
-                        ts = datetime.now().strftime("%Y-%m-%d %H:%M")
-                        print(f"[{ts}] {job.get('title', job['name'])}: "
-                              f"adaptive jump to {job.get('adaptive_jump')}")
-                    else:
-                        job.pop("_jumped", False)
-                        nxt = compute_next(job, now)
-                        job["next_run"] = nxt.timestamp() if nxt else None
-                        if job["next_run"] is None:
-                            retire_job(job, "no further runs")
-                changed = True
-        if changed:
-            save_jobs(jobs)  # retired jobs kept for history
+                    retire_job(job, "one-shot fired")
+            else:
+                if job.pop("_jumped", False) and job.get("next_run") \
+                        and job["next_run"] > now.timestamp():
+                    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+                    print(f"[{ts}] {job.get('title', job['name'])}: "
+                          f"adaptive jump to {job.get('adaptive_jump')}")
+                else:
+                    job.pop("_jumped", False)
+                    nxt = compute_next(job, now)
+                    job["next_run"] = nxt.timestamp() if nxt else None
+                    if job["next_run"] is None:
+                        retire_job(job, "no further runs")
+            changed = True
+    if changed:
+        save_jobs(jobs)  # retired jobs kept for history
+    if missed:  # one note per run, and each job is only ever missed once
+        notify("Scheduler: missed jobs",
+               "Not run (past their grace window):\n" + "\n".join(f"- {m}" for m in missed))
     return 0
 
 
@@ -1032,11 +1185,17 @@ def main():
                    help="agent jobs: keep a small JSON state file (8 KB cap) the agent reads and rewrites each run")
     a.add_argument("--chat", default=None,
                    help="deliver into this session thread instead of the job thread")
+    a.add_argument("--card", default=None,
+                   help='rich-card presentation JSON, e.g. {"type":"briefing","icon":"bell","accent":"amber"}')
 
     sub.add_parser("list", help="list jobs")
     sub.add_parser("chats", help="list live app chats (targets for --chat)")
     r = sub.add_parser("remove", help="remove a job")
     r.add_argument("name")
+    cd = sub.add_parser("card", help="show, set or clear a job's rich-card presentation")
+    cd.add_argument("name")
+    cd.add_argument("json", nargs="?", default=None)
+    cd.add_argument("--clear", action="store_true")
     sub.add_parser("run-due", help="fire due jobs (ticker calls this)")
     sub.add_parser("install", help="install per-minute ticker")
     sub.add_parser("setup", help="retired")
@@ -1052,6 +1211,8 @@ def main():
         return cmd_list(args)
     if args.cmd == "chats":
         return cmd_chats(args)
+    if args.cmd == "card":
+        return cmd_card(args)
     if args.cmd == "remove":
         return cmd_remove(args)
     if args.cmd == "run-due":

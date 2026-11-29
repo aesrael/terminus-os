@@ -135,7 +135,8 @@ class MainActivity : AppCompatActivity() {
     internal var completingSlash = false
     internal var micPulse: android.animation.ValueAnimator? = null
     // Continuous dictation: the in-app recognizer is restarted whenever the engine ends a phrase, so a pause
-    // never ends dictation; only a tap, the send word, or DICT_IDLE_MS of silence does.
+    // never ends dictation; only a tap, the send word, or DICT_IDLE_MS (5 min) without voice does.
+    // It keeps going when you leave the chat it started in: words then go to that chat's draft (dictChat).
     internal var recognizer: android.speech.SpeechRecognizer? = null
     internal var macDict: MacDictation? = null // saywhat on the Mac; null = the phone recogniser (or idle)
     internal var dictating = false
@@ -148,7 +149,8 @@ class MainActivity : AppCompatActivity() {
     internal var dictLastHeard = 0L
     internal var dictErrors = 0
     internal val dictHandler = android.os.Handler(android.os.Looper.getMainLooper())
-    internal val DICT_IDLE_MS = 6000L
+    /** The chat dictation writes into; null = an unsaved new-chat draft (leaving that one stops dictation). */
+    internal var dictChat: String? = null
     internal val easeOut = android.view.animation.DecelerateInterpolator()
     internal lateinit var modelChip: com.google.android.material.button.MaterialButton
     internal lateinit var attachListBtn: View
@@ -164,6 +166,16 @@ class MainActivity : AppCompatActivity() {
             runJs = { js -> if (::threadWeb.isInitialized) threadWeb.evaluateJavascript(js, null) },
             toast = { toast(it) },
             onPlaying = { speakPlaying = it; updateScreenOn() },
+        )
+    }
+    /** Live delegate-worker cards in the open thread (WorkerCardController). */
+    internal val workerCards by lazy {
+        WorkerCardController(
+            fetch = { id -> OpencodeApi.delegateTranscript(prefs.serverUrl(), prefs.token(), id) },
+            store = { chatStore },
+            activeChat = { activeSessionId },
+            runJs = { js -> if (::threadWeb.isInitialized && threadPageLoaded) threadWeb.evaluateJavascript(js, null) },
+            rerender = { renderThread(it, scroll = false) },
         )
     }
     /** Mirrors ReplyVoice's speaking state (avoids instantiating it just to ask). */
@@ -582,6 +594,8 @@ class MainActivity : AppCompatActivity() {
         prefs = Prefs(this)
         try { ChatMarkdown.pbScript = assets.open("pb-card.js").bufferedReader().use { it.readText() } } catch (_: Exception) {}
         try { ChatMarkdown.pbCss = assets.open("pb-card.css").bufferedReader().use { it.readText() } } catch (_: Exception) {}
+        try { ChatMarkdown.workerCss = assets.open("worker-card.css").bufferedReader().use { it.readText() } } catch (_: Exception) {}
+        try { ChatMarkdown.workerScript = assets.open("worker-card.js").bufferedReader().use { it.readText() } } catch (_: Exception) {}
         try { ChatMarkdown.threadCardsCss = assets.open("thread-cards.css").bufferedReader().use { it.readText() } } catch (_: Exception) {}
         try { ChatMarkdown.threadUiJs = assets.open("thread-ui.js").bufferedReader().use { it.readText() } } catch (_: Exception) {}
         pruneShareExports()
@@ -717,6 +731,22 @@ class MainActivity : AppCompatActivity() {
                 if (activeSessionId == chat) renderThread(chat)
                 renderSessions()
                 ensureStream(chat)
+            }
+        }
+        SentTurnSync.onApplied = { applied ->
+            runOnUiThread {
+                for (a in applied) {
+                    if (a.running) pendingTurns.getOrPut(a.chatId) { mutableSetOf() }.add(a.turnId)
+                    else pendingTurns[a.chatId]?.remove(a.turnId)
+                }
+                val open = activeSessionId
+                if (open != null && applied.any { it.chatId == open }) {
+                    renderThread(open)
+                    if (appForeground) chatStore.markRead(open)
+                    if (applied.any { it.chatId == open && it.running }) ensureStream(open) else reconcileTurnState(open)
+                    updateStopBtn()
+                }
+                renderSessions()
             }
         }
         try {
@@ -994,7 +1024,7 @@ class MainActivity : AppCompatActivity() {
                 fireArmedSend()
                 return
             }
-            if (android.os.SystemClock.elapsedRealtime() - dictLastHeard > DICT_IDLE_MS) { stopDictation(); return }
+            if (dictIdleOver(dictLastHeard, android.os.SystemClock.elapsedRealtime())) { stopDictation(); return }
             dictHandler.postDelayed(this, 500)
         }
     }
@@ -1073,8 +1103,10 @@ class MainActivity : AppCompatActivity() {
         when (keyCode) {
             android.view.KeyEvent.KEYCODE_VOLUME_UP -> {
                 if (dictating) {
+                    // Away from the dictating chat, the open composer belongs to another chat: never send it.
+                    val away = dictAway()
                     stopDictation()
-                    if (composerInput.text.isNotBlank()) sendChat(voiceSendCommand = true)
+                    if (!away && composerInput.text.isNotBlank()) sendChat(voiceSendCommand = true)
                     return true
                 }
                 if (now - lastVolUpAt < 500) { lastVolUpAt = 0L; onChatMic(); return true }
@@ -1146,6 +1178,7 @@ class MainActivity : AppCompatActivity() {
         pingServer()
         refresh()
         syncInbox()
+        Thread { SentTurnSync.pull(applicationContext) }.start()
         if (RecorderService.running) timerTick.run()
         Uploader.enqueue(this)
         GalleryUploader.drain(this)
@@ -1205,6 +1238,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        // Closing Terminus (back out, or finish) ends incognito chats; a rotation is not closing.
+        if (isFinishing && !isChangingConfigurations && chatStoreReady) try { purgeIncognito() } catch (_: Exception) {}
         stopDictation()
         stopPlayback()
         phoneBrowser?.destroy()

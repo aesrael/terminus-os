@@ -6,7 +6,8 @@ import java.io.File
 /** Sending a message and starting a turn. Extension functions of [MainActivity], moved out of it unchanged. */
 
 internal fun MainActivity.sendChat(voiceSendCommand: Boolean = false, steer: Boolean = false) {
-    stopDictation()
+    // Sending here ends dictation only when it is writing into this composer.
+    if (!dictAway()) stopDictation()
     // A note still open inline goes out with its quote, as if Done was tapped.
     if (editingQuote != null) saveQuoteNote()
     val text = composerInput.text.toString().trim()
@@ -324,7 +325,8 @@ internal fun MainActivity.startTurn(id: String, wireText: String, files: List<ja
                     cwd = try { chatStore.get(id)?.cwd?.ifBlank { null } } catch (_: Exception) { null },
                     nativeCommandName = nativeCommandName.ifBlank { null },
                     steer = steer,
-                    steerRequired = steerRequired)
+                    steerRequired = steerRequired,
+                    client = SentTurnSync.clientId(applicationContext))
                 failure = null
                 break
             } catch (e: Exception) {

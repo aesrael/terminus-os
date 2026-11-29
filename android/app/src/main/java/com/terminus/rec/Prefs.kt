@@ -4,6 +4,11 @@ import android.content.Context
 
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("terminus", Context.MODE_PRIVATE)
+
+    /** Server deletes still owed for incognito chats removed while the Mac was unreachable, as
+     *  "backend\tremoteId\tchatId" (chatId only for the chat's own backend). Retried on start. */
+    fun pendingIncognitoDeletes(): Set<String> = sp.getStringSet("incognito_pending", emptySet())?.toSet() ?: emptySet()
+    fun setPendingIncognitoDeletes(v: Set<String>) { sp.edit().putStringSet("incognito_pending", v).apply() }
     fun serverUrl(): String = sp.getString("serverUrl", "http://10.0.2.2:9009") ?: "http://10.0.2.2:9009"
     fun token(): String = sp.getString("token", "") ?: ""
     fun setServerUrl(v: String) = sp.edit().putString("serverUrl", v).apply()
@@ -80,9 +85,10 @@ class Prefs(ctx: Context) {
     fun openChatId(): String? = sp.getString("openChatId", null)
     fun setOpenChatId(v: String) = sp.edit().putString("openChatId", v).apply()
     fun clearOpenChatId() = sp.edit().remove("openChatId").apply()
-    /** Quiet hours kill pings (bell dot stays). Defaults 22:00–07:00. */
-    fun quietStart(): Int = sp.getInt("quietStart", 22)
-    fun quietEnd(): Int = sp.getInt("quietEnd", 7)
+    /** Quiet hours: scheduled results don't ping between these hours (the bell dot stays). The same hour
+     *  twice is off, which is how it starts. */
+    fun quietStart(): Int = sp.getInt("quietStart", 0)
+    fun quietEnd(): Int = sp.getInt("quietEnd", 0)
     fun setQuiet(startH: Int, endH: Int) =
         sp.edit().putInt("quietStart", startH.coerceIn(0, 23)).putInt("quietEnd", endH.coerceIn(0, 23)).apply()
     /** Inbox backstop cursor: newest delivery `at` already merged locally. */

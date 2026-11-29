@@ -93,7 +93,7 @@ class LiveLinkService : Service() {
             if (prefs.token().isBlank()) { pause(60_000); continue }
             why = ""
             try {
-                OpencodeApi.openWake(prefs.serverUrl(), prefs.token()).use { res ->
+                OpencodeApi.openWake(prefs.serverUrl(), prefs.token(), client = SentTurnSync.clientId(this)).use { res ->
                     call = res
                     backoffMs = 5_000L
                     downSince = 0L
@@ -101,6 +101,7 @@ class LiveLinkService : Service() {
                     try { onLinkUp?.invoke() } catch (_: Exception) {}
                     // Anything that landed while we were away (offline, Mac asleep) comes in now.
                     InboxWorker.pullInboxAndNotify(this)
+                    SentTurnSync.pull(this)
                     val src = res.body!!.source()
                     var event = ""
                     val data = StringBuilder()
@@ -150,12 +151,13 @@ class LiveLinkService : Service() {
             "inbox" -> InboxWorker.pullInboxAndNotify(this)
             // The Mac asks where the phone is (server location.ts): one fix, posted back.
             "location" -> o.optString("id").takeIf { it.isNotBlank() }?.let { PhoneLocation.answer(this, it) }
+            // A message was sent from the web app: add it to the chat here.
+            "turns" -> SentTurnSync.pull(this)
             "done" -> {
+                SentTurnSync.pull(this)
                 if (appInFront(this)) return
                 val chatId = o.optString("chatId")
                 if (chatId.isBlank()) return
-                val prefs = Prefs(this)
-                if (InboxWorker.quiet(prefs)) return
                 val title = try { ChatStore(this).get(chatId)?.title.orEmpty() } catch (_: Exception) { "" }
                 val text = if (o.optBoolean("failed")) "That reply failed. Open the chat to retry." else o.optString("preview")
                 ChatNotify.notifyTurn(this, text, chatId, title)

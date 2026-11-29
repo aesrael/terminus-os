@@ -14,6 +14,8 @@
  *  Live fan-out: open streams register their SSE sender per chat; adapter
  *  events map to the stable SSE vocabulary (delta/step/done/error/idle).
  */
+import { summarizeToolInput } from "./tool-summary.js";
+import { noteSessionChat } from "./session-chats.js";
 import { claudeBackgroundFields, publishBackground, setBackgroundFanout } from "./background-log.js";
 import { splitReasoning } from "./reasoning-rows.js";
 import type {
@@ -65,27 +67,10 @@ function fanout(chatId: string, event: string, data: string): number {
 }
 setBackgroundFanout(fanout);
 
-/** One-line summary of a tool input for step rows (pure, unit-tested):
- *  command strings verbatim (truncated), file ops by path, reason text.
- *  Never secret values — inputs here are commands/paths, and the caller
- *  truncates. Unknown shapes yield "". */
-export function summarizeToolInput(input: unknown): string {
-  if (typeof input === "string") return input.trim();
-  if (!input || typeof input !== "object") return "";
-  const r = input as Record<string, unknown>;
-  for (const k of ["command", "cmd", "path", "file", "reason", "description"]) {
-    const v = r[k];
-    if (typeof v === "string" && v.trim()) return v.trim().replace(/\s+/g, " ");
-  }
-  if (Array.isArray(r.fileChanges)) {
-    const paths = (r.fileChanges as Array<Record<string, unknown>>)
-      .map((f) => (typeof f.path === "string" ? f.path : typeof f.newPath === "string" ? f.newPath : ""))
-      .filter(Boolean)
-      .slice(0, 3);
-    if (paths.length) return paths.join(", ");
-  }
-  return "";
-}
+/** An event for every stream open on a chat that comes from outside a backend's turn. */
+export const emitChat = (chatId: string, event: string, data: string): void => { fanout(chatId, event, data); };
+
+export { summarizeToolInput };
 
 /** Immediate-flush hooks (one per open stream, wrapping its flushDones):
  *  a terminal runtime event flushes every open connection at once, so
@@ -283,6 +268,7 @@ function attachStream(
       }
       case "turn.completed":
         if (e.turnId !== turnId) return;
+        noteSessionChat(remoteSessionId, chatId);
         recordExternalResult(chatId, {
           turnId,
           text: host ? mapGalleryUrlsForHost(e.text, host) : e.text,

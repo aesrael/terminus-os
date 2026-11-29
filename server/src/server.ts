@@ -24,12 +24,14 @@ import { getDescriptor, parseBackendId } from "./backends/registry.js";
 import { closeBrowsers, startProfileReaper } from "./browser.js";
 import { json, requireAuth, readJsonBody } from "./http.js";
 import { handleTile } from "./map-tiles.js";
+import { handleIcon } from "./site-icons.js";
 import { handleMedia, uploadAuthed, debugChatHtml, debugListHtml } from "./media.js";
 import { tailnetIp, localIp, mediaBase, port } from "./net.js";
 import { backendOk } from "./opencode-proxy.js";
 import { noteAppBuild, setAgentBusyProbe, setRunningChatsProbe } from "./phone-browser.js";
 import { apiRoutes, lateRoutes, dispatch } from "./routes.js";
 import { setSharePassword, openShareSession, shareSessionFolder, shareCookieName, sharePathAllowed, validFolderName, hasShareFolder, shareUnlockHtml, shareFolderHtml } from "./share.js";
+import { handleWebApp } from "./web-app.js";
 
 /** App builds seen via /health?v= (one log line each). */
 const seenAppBuilds = new Set<string>();
@@ -81,6 +83,8 @@ const handler = async (req: IncomingMessage, res: ServerResponse) => {
     return json(res, 200, { ok: true, mediaUrl: `http://${localIp()}:${port}/terminus/`, backend });
   }
   if ((rawPath === "/" || rawPath === "") && req.method === "GET") {
+    // The root is the web app; before it is built, the gallery as before.
+    if (await handleWebApp(req, res, "/")) return;
     res.writeHead(302, { Location: "/terminus", "Access-Control-Allow-Origin": "*" });
     return res.end();
   }
@@ -135,6 +139,11 @@ const handler = async (req: IncomingMessage, res: ServerResponse) => {
   if (reqPath.startsWith("/terminus/_tiles/") && req.method === "GET") {
     if (!requireAuth(req, res)) return;
     return handleTile(reqPath, res);
+  }
+  // Site icons for browser cards (site-icons.ts): fetched by the Mac, same auth as tiles.
+  if (reqPath.startsWith("/terminus/_icons/") && req.method === "GET") {
+    if (!requireAuth(req, res)) return;
+    return handleIcon(reqPath, res);
   }
   {
     const parts = reqPath.split("/").filter(Boolean);
@@ -223,6 +232,8 @@ const handler = async (req: IncomingMessage, res: ServerResponse) => {
       }
     }
   }
+  // The web app's static files (and its logout). Public, like the gallery shell.
+  if (await handleWebApp(req, res, reqPath)) return;
   // Browser login: exchange a pasted token for a persistent login cookie,
   // so shared gallery links never need ?token=. Wrong tokens get a 401
   // and no cookie. Sits before the auth gate by design: it IS the gate.
@@ -354,3 +365,7 @@ process.on("uncaughtException", (err) => {
 });
 
 startProfileReaper();
+
+// The launchd ticker can hang before schedule.py loads (macOS permission prompt); this runner and its
+// heartbeat watchdog live in the server so a dead ticker is noticed and covered.
+void import("./schedule-ticker.js").then((m) => m.startScheduleTicker());

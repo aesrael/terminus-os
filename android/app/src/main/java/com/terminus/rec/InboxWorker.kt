@@ -21,7 +21,10 @@ internal fun landInboxEntry(store: ChatStore, e: OpencodeApi.InboxItem, now: Lon
     // kind "reply": the chat's own agent wrote this on its own (a background job's result woke it). A message
     // id marks it as the agent's own words, so it isn't sent back to the agent as an outside delivery.
     val mid = if (e.kind == "reply") "reply-${e.at}" else ""
-    store.addMessage(cid, ChatMessage(role, text, ts = e.at, settled = role == "assistant", messageID = mid))
+    // A card is presentation only: the row keeps the full text. A needs-you event keeps its own thread card;
+    // its delivery card only names and colours the banner.
+    val card = RichCard.parse(e.card)?.let { e.card } ?: ""
+    store.addMessage(cid, ChatMessage(role, text, ts = e.at, settled = role == "assistant", messageID = mid, card = card))
     if (isEvent) {
         val until = e.at + needsYouTtlMs(e.job)
         if (needsYouActive("x", until, now)) store.setNeedsYou(cid, needsYouReason(e.title, e.body), until)
@@ -47,6 +50,7 @@ class InboxWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
         GalleryUploader.drain(applicationContext)
         // Transient (offline/tailnet down) — next 15-min window retries.
         pullInboxAndNotify(applicationContext)
+        SentTurnSync.pull(applicationContext)
         return Result.success()
     }
 
@@ -72,26 +76,18 @@ class InboxWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
                 val cid = landInboxEntry(store, e) ?: continue
                 // Same as the app's own sync: alarm links arm when the entry lands, even with the app dead.
                 try { WakeAlarm.armFromText(ctx, "${e.title}\n${e.body}") } catch (_: Exception) {}
-                if (quiet(prefs)) continue
+                if (QuietHours.now(prefs)) continue
                 val chat = store.get(cid)
                 if (e.kind == "event" && chat?.waitingOnYou() == true) {
                     ChatNotify.notifyNeedsYou(ctx, chat.title, chat.needsYou, cid)
                 } else if (e.kind == "reply") {
                     ChatNotify.notifyTurn(ctx, e.body, cid, chat?.title.orEmpty())
                 } else {
-                    ChatNotify.notifyInbox(ctx, e.job, inboxPreview(e.body.ifBlank { e.title }), cid)
+                    ChatNotify.notifyInbox(ctx, e.job, RichCard.notificationText(e.card, e.body) ?: inboxPreview(e.body.ifBlank { e.title }), cid)
                 }
             }
             prefs.setLastInboxSync(maxAt)
             return true
-        }
-
-        /** Mirror of MainActivity.inQuietHours (defaults 22:00–07:00). */
-        fun quiet(prefs: Prefs): Boolean {
-            val h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-            val s = prefs.quietStart()
-            val e = prefs.quietEnd()
-            return if (s <= e) h in s until e else h >= s || h < e
         }
     }
 }

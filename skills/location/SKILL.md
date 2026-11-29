@@ -5,11 +5,12 @@ description: The owner's current location from their phone, distance to a place,
 
 # Location — where the phone is, on request
 
-The phone answers when asked; nothing tracks it in between. Use it whenever a task depends on where the owner is: "near me", "how far am I from…", "parking around here", "tell me when I'm close to…".
+The phone answers when asked; nothing tracks it in between. If it can't, an open web app tab that shares its location answers instead. Use it whenever a task depends on where the owner is: "near me", "how far am I from…", "parking around here", "tell me when I'm close to…".
 
 ## Get it
 
 - `python3 skills/location/where.py` → `{lat, lng, accuracy, at, ageSec, fresh}`. `fresh:false` = the phone didn't answer in time, this is its last fix (`ageSec` old); say so if it matters.
+- `source:"browser"`: the phone didn't answer and this is a computer's position. Say so; don't treat it as where the owner is if that matters. `near` ignores it.
 - `--max-age 300` reuses a recent fix without waking the phone.
 - `where.py distance --lat .. --lng ..` → metres from here.
 - Exit 3 / `permission_needed`: the phone has shown "Allow location" to the owner. Tell them in one line; don't retry in a loop.
@@ -43,7 +44,9 @@ A fenced block with language `map` renders as an interactive map card in the app
 - `places`: up to 25 `{name, lat, lng}`. `me:true` adds the user's blue dot, drawn on the phone from its own GPS. `zoom` (3–19) optional; otherwise it fits everything.
 - `"line":true` (with `me`): a dashed line from the user's dot to each place, labelled with the straight-line distance. For "plot my distance to X".
 - `"path":[[lat,lng],...]` + `"pathLabel":"6.1 km · 18 min"`: draw an actual route. Get it from OSRM with full geometry: `router.project-osrm.org/route/v1/<driving|foot>/<lng>,<lat>;<lng>,<lat>?overview=full&geometries=geojson` → `routes[0].geometry.coordinates` are **[lng,lat]**: swap to [lat,lng]. Thin to ≤ 300 points. OSRM has no traffic: say so; use the commute skill's TomTom figure for the label when timing matters.
-- Tapping a pin opens it in the maps app. Still give a clickable Maps link in text for anything they'll navigate to.
+- `"fact":"Walking · 9 min"` (≤ 40 chars): a headline pill above the map, for the one number they asked about. Use a real figure (where.py, OSRM, TomTom), never a guess.
+- `"directions":"walking"` (or `driving`, `transit`, `bicycling`): a "Walking directions to <first place>" link under the map that opens Google Maps turn-by-turn from wherever they are.
+- Tapping a pin opens it in the maps app. Still give the clickable Maps link in text for anything they'll navigate to.
 - Invalid JSON renders as a plain code block: check the numbers.
 
 ## Privacy

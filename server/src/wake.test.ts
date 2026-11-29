@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { handleWake, wakeDone, wakeInbox, wakePreview, wakeClientCount } from "./wake.js";
+import { handleWake, wakeDone, wakeInbox, wakeLocation, wakeTurns, wakePreview, wakeClientCount, wakeBrowserLocators } from "./wake.js";
 
-function fakeClient() {
-  const req = new EventEmitter();
+function fakeClient(url = "/api/wake") {
+  const req = Object.assign(new EventEmitter(), { url });
   const out: string[] = [];
   const res = Object.assign(new EventEmitter(), {
     writeHead() { return res; },
@@ -39,4 +39,37 @@ test("a failed reply carries no text", () => {
 test("wakePreview folds whitespace and caps length", () => {
   assert.equal(wakePreview("a\n\n b"), "a b");
   assert.equal(wakePreview("x".repeat(500)).length, 160);
+});
+
+test("a browser tab hears replies, is never counted as the phone, and is asked for location only when it shares", () => {
+  const phone = fakeClient();
+  const quiet = fakeClient("/api/wake?client=web");
+  const sharing = fakeClient("/api/wake?client=web&location=1");
+  assert.equal(wakeClientCount(), 1);
+  assert.equal(wakeBrowserLocators(), 1);
+  wakeDone("chat-1", "t9", "hi");
+  for (const c of [phone, quiet, sharing]) assert.match(c.out.join(""), /event: done/);
+  wakeLocation("0aaaaaaaa");
+  wakeLocation("fbbbbbbbb", "web");
+  assert.match(phone.out.join(""), /0aaaaaaaa/);
+  assert.doesNotMatch(phone.out.join(""), /fbbbbbbbb/);
+  assert.match(sharing.out.join(""), /fbbbbbbbb/);
+  assert.doesNotMatch(sharing.out.join(""), /0aaaaaaaa/);
+  assert.doesNotMatch(quiet.out.join(""), /event: location/);
+  wakeTurns();
+  assert.match(phone.out.join(""), /event: turns/);
+  assert.doesNotMatch(quiet.out.join(""), /event: turns/);
+  for (const c of [phone, quiet, sharing]) c.req.emit("close");
+});
+
+test("a phone isn't woken for its own send", () => {
+  const sender = fakeClient("/api/wake?v=1&id=phone-aaaaaa");
+  const other = fakeClient("/api/wake?v=1&id=phone-bbbbbb");
+  wakeTurns("phone-aaaaaa");
+  assert.doesNotMatch(sender.out.join(""), /event: turns/);
+  assert.match(other.out.join(""), /event: turns/);
+  wakeTurns();
+  assert.match(sender.out.join(""), /event: turns/);
+  sender.req.emit("close");
+  other.req.emit("close");
 });

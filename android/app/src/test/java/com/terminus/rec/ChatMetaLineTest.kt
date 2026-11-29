@@ -10,7 +10,7 @@ class ChatMetaLineTest {
     }
 
     @Test fun onlyActionableThingsShowInOrder() {
-        assertEquals("1 waiting to send · Draft: book the MOT", chatMetaLine(1, "book the MOT", 90, 2))
+        assertEquals("1 waiting to send · Draft: book the room", chatMetaLine(1, "book the room", 90, 2))
         assertEquals("context 84% · 2 files", chatMetaLine(0, "", 84, 2))
         assertEquals("1 file", chatMetaLine(0, "", 10, 1))
     }

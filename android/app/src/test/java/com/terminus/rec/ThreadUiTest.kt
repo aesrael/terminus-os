@@ -136,21 +136,11 @@ class ThreadUiTest {
         assertTrue(html.contains("&lt;b&gt;x&lt;/b&gt;") && html.contains("a &amp; b"))
     }
 
-    // ---- brief card ----
-
-    private val brief = "# 🌅 Thu 29 Oct\nMild and showery; standup at 09:00.\n\n**Money:** Trade X at open"
-
-    @Test fun `fresh unread brief shows its day line and money`() {
-        val t = briefCardText("schedule:morning-brief", 1, brief, now - 3_600_000, now)
-        assertNotNull(t)
-        assertTrue(t!!, t.startsWith("Mild and showery") && t.contains("Trade X"))
-    }
-
-    @Test fun `read, stale or other threads show no card`() {
-        assertNull(briefCardText("schedule:morning-brief", 0, brief, now - 1000, now))
-        assertNull(briefCardText("schedule:morning-brief", 1, brief, now - 25 * 3_600_000L, now))
-        assertNull(briefCardText("schedule:weather", 1, brief, now - 1000, now))
-        assertNull(briefCardText("schedule:morning-brief", 1, "", now - 1000, now))
+    @Test fun `card body renders markdown like a reply`() {
+        val body = "## Plan\n**Paper account.**\n\n| | Price |\n|---|---|\n| Buy | \$93 |"
+        val html = needsYouCardHtml(needsYouText("Trade plan", body), 0)
+        assertFalse(html, html.contains("**Paper") || html.contains("|---|"))
+        assertTrue(html, html.contains("<strong>") || html.contains("<b>"))
     }
 
     // ---- time clusters ----

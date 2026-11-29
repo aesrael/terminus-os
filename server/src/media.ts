@@ -38,8 +38,8 @@ const DARK_CSS =
   `.sub,.m,.htag,.day span,.sys{color:#A89E8C!important}` +
   `.week,.job,.entry,.fire,.sys,.next,.tile{background:#262220!important;border-color:#3A352E!important}` +
 `.htag{background:#2E332A!important;border-color:#4A5245!important}` +
-  `.tabs span,.tabs a,.seg span{background:#35302A!important;color:#ECE7DA!important;border-color:#3A352E!important}` +
-  `.tabs .on,.seg span.on{background:#ECE7DA!important;color:#1A1712!important;border-color:#ECE7DA!important}` +
+  `.seg span{background:#35302A!important;color:#ECE7DA!important;border-color:#3A352E!important}` +
+  `.seg span.on{background:#ECE7DA!important;color:#1A1712!important;border-color:#ECE7DA!important}` +
   `#search{background:#35302A!important;color:#ECE7DA!important;border-color:#3A352E!important}` +
   `.etime{color:#8A8478!important}` +
   `.dot.off{background:#3A352E!important}` +
@@ -263,9 +263,6 @@ export function notesHtml(all = false): string {
     `<title>notebook</title><style>` +
     `body{background:#F5F1E6;color:#262220;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;margin:0 auto;max-width:720px;padding:16px 16px 48px;font-size:13px;line-height:1.55}` +
     `h1{font-size:22px;margin:0;font-weight:700}.sub{font-size:12px;color:#6B645A;margin:0 0 14px}` +
-    `.tabs{display:flex;gap:8px;margin-bottom:20px}` +
-    `.tabs span,.tabs a{border:1px solid #D8D1C0;border-radius:20px;background:#F5F1E6;color:#262220;font-size:12px;font-family:-apple-system,sans-serif;padding:8px 16px;text-decoration:none}` +
-    `.tabs .on{background:#262220;color:#ECE7DA;border-color:#262220}` +
     `.week{background:#F5F1E6;border:1px solid #D8D1C0;border-radius:16px;padding:14px;margin-bottom:12px}` +
     `.week summary{font-size:15px;font-weight:700;cursor:pointer;list-style:none;line-height:1.3}` +
     `.week summary .m{font-size:11px;color:#6B645A;margin-top:2px}` +
@@ -331,7 +328,6 @@ export function notesHtml(all = false): string {
     `<button id="profile-button" class="profile-button" type="button" aria-label="Show user details" title="User details">` +
     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/></svg></button></div>` +
     `<dialog id="profile-dialog" aria-labelledby="profile-title"><div class="profile-head"><h2 id="profile-title">User details</h2><button class="profile-close" type="button" aria-label="Close">×</button></div><div id="profile-content" class="profile-content"><p class="profile-status">Details load when opened.</p></div></dialog>` +
-    `<div class="tabs"><a href="/terminus/">artifacts</a><a href="/ops">ops</a><span class="on">notes</span></div>` +
     `<input id="search" type="search" placeholder="search notes…" autocomplete="off">` +
     `<div id="soonwrap">${soonCard}</div>` +
     `<div class="seg" id="seg"><span data-v="weeks" class="on">Weeks</span><span data-v="topics">Topics <i>${topics.length}</i></span><span data-v="due">Due <i>${dueRows.length}</i></span></div>` +
@@ -342,7 +338,7 @@ export function notesHtml(all = false): string {
     (hasOlder ? `<div class="more-weeks"><a href="#" id="older">show older weeks</a></div>` : "") +
     `<div id="ptr">↓ pull to refresh</div>` +
     `<script>
-    if(new URLSearchParams(location.search).get("mobile")){document.querySelector(".tabs").style.display="none";window.__app=1}
+    if(new URLSearchParams(location.search).get("mobile"))window.__app=1
     try{const qt=new URLSearchParams(location.search).get("token");if(qt)localStorage.setItem("terminus-token",qt.trim())}catch{}
     const profileDialog=document.getElementById("profile-dialog");
     const profileContent=document.getElementById("profile-content");
@@ -596,9 +592,6 @@ function opsHtml(): string {
     `.seg{display:flex;gap:8px;margin-bottom:6px}` +
     `.seg span{border:1px solid #D8D1C0;border-radius:20px;background:#F5F1E6;font-size:12px;padding:8px 14px}` +
     `.seg span.on{background:#262220;color:#ECE7DA;border-color:#262220}` +
-    `.tabs{display:flex;gap:8px;margin-bottom:14px}` +
-    `.tabs span,.tabs a{border:1px solid #D8D1C0;border-radius:20px;background:#F5F1E6;color:#262220;font-size:12px;padding:8px 16px;text-decoration:none}` +
-    `.tabs .on{background:#262220;color:#ECE7DA;border-color:#262220}` +
     `.job{display:flex;align-items:center;gap:10px;background:#F5F1E6;border:1px solid #D8D1C0;border-radius:12px;padding:12px;margin-bottom:8px;overflow:hidden}` +
     `.job>div{flex:1;min-width:0;overflow:hidden}` +
     `.t{font-size:15.5px;overflow-wrap:anywhere;word-break:break-word}` +
@@ -623,7 +616,6 @@ function opsHtml(): string {
     `.bar{height:6px;border-radius:3px;background:rgba(128,128,128,.3);margin-top:6px;overflow:hidden}.bar>i{display:block;height:100%;background:#2E7D5B}.bar>i.hot{background:#B5463C}` +
     `.prow{display:flex;align-items:baseline;gap:10px;padding:7px 0;border-top:1px solid rgba(128,128,128,.18)}.prow .pn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.prow .pv{font-variant-numeric:tabular-nums;opacity:.8;font-size:12px;white-space:nowrap}` + DARK_CSS + `</style></head><body>` +
     `<h1>ops</h1><div class="sub">schedules and runs</div>` +
-    `<div class="tabs"><a href="/terminus/">artifacts</a><span class="on">ops</span><a href="/notes">notes</a></div>` +
     `<div class="seg" id="segbar"><span class="on" data-tab="jobs" onclick="showTab('jobs')">schedules</span><span data-tab="runs" onclick="showTab('runs')">recent runs</span><span data-tab="sys" onclick="showTab('sys')">system</span></div>` +
     `<div class="tabsec" id="tab-jobs"><h2 id="sec-jobs">scheduled jobs · ${active.length}</h2>` +
     (loadErr ? `<div class="empty">${esc(loadErr)}</div>` : active.length
@@ -638,7 +630,7 @@ function opsHtml(): string {
     `<div class="tabsec" id="tab-runs" style="display:none"><h2 id="sec-runs">recent runs</h2>` + (recent.length ? recent.map(runRow).join("") : `<div class="empty">no runs yet</div>`) + `</div>` +
 
     `<div class="tabsec" id="tab-sys" style="display:none"><iframe id="sysframe" title="system monitor" style="width:100%;height:1400px;border:0;display:block;background:transparent" loading="lazy"></iframe></div>` +
-    `<script>if(new URLSearchParams(location.search).get("mobile")){document.querySelector(".tabs").style.display="none"}` +
+    `<script>` +
     `function showTab(n){try{sessionStorage.setItem("ops-tab",n)}catch(e){}setTimeout(loadSys,0);document.querySelectorAll(".tabsec").forEach(el=>{el.style.display="none"});var t=document.getElementById("tab-"+n);if(t)t.style.display="block";document.querySelectorAll("#segbar span").forEach(el=>{el.classList.toggle("on",el.dataset.tab===n)});}` +
     `try{var qt=new URLSearchParams(location.search).get("token");if(qt)localStorage.setItem("terminus-token",qt.trim())}catch(e){}` +
     `function loadSys(){var f=document.getElementById("sysframe");if(!f||f.getAttribute("src"))return;var q=new URLSearchParams(location.search),t=q.get("token")||"";try{if(t)localStorage.setItem("terminus-token",t.trim());else t=localStorage.getItem("terminus-token")||""}catch(e){}f.src="/system?embed=1"+(t?"&token="+encodeURIComponent(t):"")}` +
@@ -671,9 +663,6 @@ export function skillsHtml(): string {
     `body{background:#ECE7DA;color:#262220;font-family:ui-monospace,Menlo,monospace;margin:0 auto;max-width:720px;padding:16px 16px 48px}` +
     `h1{font-size:22px;margin:0}` +
     `.sub{font-size:12px;color:#6B645A;margin:0 0 14px}` +
-    `.tabs{display:flex;gap:8px;margin-bottom:14px}` +
-    `.tabs span,.tabs a{border:1px solid #D8D1C0;border-radius:20px;background:#F5F1E6;color:#262220;font-size:12px;padding:8px 16px;text-decoration:none}` +
-    `.tabs .on{background:#262220;color:#ECE7DA;border-color:#262220}` +
     `.job{display:flex;align-items:flex-start;gap:10px;background:#F5F1E6;border:1px solid #D8D1C0;border-radius:12px;padding:12px;margin-bottom:8px;overflow:hidden;cursor:pointer}` +
     `.job>div{flex:1;min-width:0;overflow:hidden}` +
     `.t{font-size:14px;overflow-wrap:anywhere;word-break:break-word}` +
@@ -689,10 +678,9 @@ export function skillsHtml(): string {
     `#search{width:100%;border:1px solid #D8D1C0;border-radius:12px;background:#F5F1E6;color:#262220;font-family:inherit;font-size:13px;padding:10px 14px;margin-bottom:12px}` +
     `.empty{color:#6B645A;font-size:12px}` + DARK_CSS + `</style></head><body>` +
     `<h1>skills</h1><div class="sub">what the agent knows · ${skills.length}</div>` +
-    `<div class="tabs"><a href="/terminus/">artifacts</a><a href="/ops">ops</a><a href="/notes">notes</a><span class="on">skills</span></div>` +
     `<input id="search" type="search" placeholder="search skills…" autocomplete="off">` +
     (skills.length ? skills.map(card).join("") : `<div class="empty">no skills found</div>`) +
-    `<script>if(new URLSearchParams(location.search).get("mobile")){document.querySelector(".tabs").style.display="none"}` +
+    `<script>` +
     `document.getElementById("search").oninput=(e)=>{const q=e.target.value.toLowerCase();document.querySelectorAll(".job").forEach(el=>{el.style.display=el.textContent.toLowerCase().includes(q)?"":"none"})};` +
     `</script></body></html>`;
 }

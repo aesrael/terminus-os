@@ -1,9 +1,22 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { gzipSync } from "node:zlib";
 import { authorized, pbScopedAuthorized } from "./auth.js";
 
+/** Below this a response goes out as it is: compressing saves too little. */
+const GZIP_FROM = 8_000;
+
+/** A body gzipped when it is big and the client takes it, with the headers that say so. Chat histories and
+ *  rendered threads are hundreds of kilobytes of text, which is what a phone on a slow link waits for. */
+export function packed(res: ServerResponse, body: string | Buffer): { body: string | Buffer; headers: Record<string, string> } {
+  const accepts = String(res.req?.headers?.["accept-encoding"] ?? "");
+  if (body.length < GZIP_FROM || !/\bgzip\b/.test(accepts)) return { body, headers: {} };
+  return { body: gzipSync(body, { level: 5 }), headers: { "Content-Encoding": "gzip", Vary: "Accept-Encoding" } };
+}
+
 export function json(res: ServerResponse, status: number, body: unknown) {
-  res.writeHead(status, { "Content-Type": "application/json", "Access-Control-Allow-Origin": process.env.HEADLESS_ORIGIN || "null" });
-  res.end(JSON.stringify(body));
+  const out = packed(res, JSON.stringify(body));
+  res.writeHead(status, { "Content-Type": "application/json", "Access-Control-Allow-Origin": process.env.HEADLESS_ORIGIN || "null", ...out.headers });
+  res.end(out.body);
 }
 
 export function requireAuth(req: IncomingMessage, res: ServerResponse): boolean {

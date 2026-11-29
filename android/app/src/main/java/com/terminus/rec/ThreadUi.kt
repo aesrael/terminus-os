@@ -149,7 +149,8 @@ private fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replac
 internal fun needsYouCardHtml(text: String, idx: Int): String {
     val parts = text.removePrefix("needs you\n").split("\n", limit = 2)
     val title = esc(parts.getOrElse(0) { "" })
-    val body = esc(parts.getOrElse(1) { "" }).replace("\n", "<br>")
+    // The body is the scheduler's markdown (tables, bold, headings): render it like a reply, not as plain text.
+    val body = ChatMarkdown.bodyHtml(parts.getOrElse(1) { "" })
     return "<div class='row needcard' data-idx=\"$idx\" data-role=\"event\">" +
         "<span class='needpill'>Needs you</span><div class='needtitle'>$title</div>" +
         (if (body.isNotBlank()) "<div class='needbody'>$body</div>" else "") + "</div>"
@@ -157,8 +158,6 @@ internal fun needsYouCardHtml(text: String, idx: Int): String {
 
 // ---- Morning-brief card ----
 
-private const val BRIEF_CHAT = "schedule:morning-brief"
-private const val BRIEF_FRESH_MS = 24L * 60 * 60 * 1000
 
 /** Pure: what a render asks of the scroll position. A render that lands while the previous
  *  reload is still in flight (`reloading`) must NOT re-read the live position: the reload reset the
@@ -171,14 +170,6 @@ internal fun scrollPlan(scroll: Boolean, reloading: Boolean, lastScroll: Boolean
         reloading -> lastScroll to lastKeepCssY
         else -> false to liveCssY
     }
-
-/** Shown at the top of the list while the latest brief is unread and under a day old. Pure: the caller
- *  passes the thread's id, unread count, last assistant text and its timestamp. */
-internal fun briefCardText(chatId: String, unread: Int, lastText: String, lastAt: Long, now: Long): String? {
-    if (chatId != BRIEF_CHAT || unread <= 0 || lastText.isBlank()) return null
-    if (now - lastAt > BRIEF_FRESH_MS || lastAt > now + 60_000) return null
-    return inboxPreview(lastText).let { cleanPreview(it, 140) }.ifBlank { null }
-}
 
 // ---- Moved here (pure, shared): inbox routing and push preview ----
 

@@ -14,9 +14,10 @@ export type AppFeature = { id: string; line: string; skill?: string };
 export const SHOWS: AppFeature[] = [
   { id: "image", line: "Image: ![label](url) or the URL on its own line (png, jpg, gif, webp). Your own files: {gallery}/<day>/<file> (a Mac path doesn't load on the phone)." },
   { id: "video", line: "Video: an .mp4, .webm or .mov URL on its own line plays inline (same gallery URL for your files)." },
-  { id: "map", skill: "location", line: "Map card: ```map fence with {\"places\":[{\"name\",\"lat\",\"lng\"}],\"me\":true,\"line\":true,\"path\":[[lat,lng],…],\"pathLabel\",\"zoom\"}; me = the owner's dot, line = distances to each place, path = a route." },
+  { id: "map", skill: "location", line: "Map card: ```map fence with {\"places\":[{\"name\",\"lat\",\"lng\"}],\"me\":true,\"line\":true,\"path\":[[lat,lng],…],\"pathLabel\",\"zoom\",\"fact\",\"directions\"}; me = owner's dot, line = distances, path = route, fact = top pill, directions = walking|driving|transit link." },
   { id: "alarm", line: "Alarm card: [text](terminus://alarm?at=<epochMs>&msg=<url-encoded>) (rules above)." },
   { id: "browser", skill: "browser-mobile", line: "Browser card: a terminus://browser link from the phone-browser skill opens that page on the phone." },
+  { id: "worker", skill: "delegate", line: "Worker card: the terminus://worker link that delegate.py posts shows a running worker and its transcript." },
   { id: "links", line: "Links, emails and phone numbers are tappable when written plainly or as markdown links." },
 ];
 
@@ -27,6 +28,7 @@ export const TOOLS: AppFeature[] = [
   { id: "schedule", skill: "schedule", line: "Reminders, timed checks and recurring reports: skills/schedule." },
   { id: "notebook", skill: "notebook", line: "Notebook (facts, decisions, dates): skills/notebook." },
   { id: "inbox", skill: "inbox", line: "Send a result to the app inbox: skills/inbox." },
+  { id: "delegate", skill: "delegate", line: "Delegate bounded work to a short-lived cheaper Codex or Claude worker: read skills/delegate/SKILL.md." },
 ];
 
 function hasSkill(name: string): boolean {

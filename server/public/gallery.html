@@ -20,9 +20,6 @@ h1{font-size:28px;font-weight:750;letter-spacing:-.02em;line-height:1.15;margin:
 .iconbtn{width:44px;height:44px;flex:0 0 44px;border-radius:50%;border:1px solid var(--line);background:var(--surface);box-shadow:var(--shadow);display:grid;place-items:center}
 .iconbtn svg{width:20px;height:20px}.iconbtn.primary{background:var(--ink);color:var(--surface);border-color:var(--ink)}
 .actions{display:flex;gap:8px}
-.tabs{display:flex;gap:4px;padding:4px;background:var(--sunk);border:1px solid var(--line);border-radius:999px;margin:0 0 14px;position:sticky;top:max(8px,env(safe-area-inset-top));z-index:20;box-shadow:var(--shadow);-webkit-backdrop-filter:saturate(1.4) blur(10px);backdrop-filter:saturate(1.4) blur(10px)}
-.tabs a,.tabs span{flex:1;text-align:center;min-height:44px;display:flex;align-items:center;justify-content:center;border-radius:999px;font-size:14px;font-weight:600;color:var(--mute);text-decoration:none}
-.tabs .on{background:var(--ink);color:var(--surface);box-shadow:0 1px 3px rgba(0,0,0,.18)}
 .search{width:100%;min-height:48px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--ink);font:inherit;padding:0 18px;outline:none;box-shadow:var(--shadow)}
 .search:focus{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
 .bar{display:flex;gap:8px;align-items:center;margin:10px 0 6px}.bar .search{flex:1}
@@ -30,7 +27,7 @@ h1{font-size:28px;font-weight:750;letter-spacing:-.02em;line-height:1.15;margin:
 .chip{flex:none;min-height:38px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:var(--surface);font-size:13.5px;font-weight:600;color:var(--mute);white-space:nowrap}
 .chip b{font-weight:600;color:var(--faint);margin-left:5px}.chip.on{background:var(--ink);border-color:var(--ink);color:var(--surface)}.chip.on b{color:inherit;opacity:.65}
 .group{margin:0 0 6px}
-.gh{position:sticky;top:calc(max(8px,env(safe-area-inset-top)) + 62px);z-index:5;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 4px 8px;background:linear-gradient(var(--bg) 78%,transparent);min-height:44px;border:0;width:100%;text-align:left}
+.gh{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 4px 8px;background:linear-gradient(var(--bg) 78%,transparent);min-height:44px;border:0;width:100%;text-align:left}
 .gh h2{margin:0;font-size:12px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
 .gh span{font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}.gh i{display:inline-block;transition:transform .2s;margin-left:6px;font-style:normal}.group.closed .gh i{transform:rotate(-90deg)}
 .group.closed .items{display:none}
@@ -91,7 +88,6 @@ dialog h3{margin:0 0 6px;font-size:18px}dialog p{margin:0 0 14px;color:var(--mut
 .toast{position:fixed;left:50%;bottom:max(84px,env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--ink);color:var(--surface);padding:10px 18px;border-radius:999px;font-size:14px;font-weight:600;opacity:0;pointer-events:none;transition:all .25s;z-index:120;max-width:calc(100vw - 32px);text-align:center}.toast.on{opacity:1;transform:translate(-50%,0)}
 #ptr{text-align:center;font-size:12px;color:var(--mute);height:0;overflow:hidden;transition:height .15s}#ptr.show{height:26px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.mobile .tabs{display:none}.mobile .gh{top:0}
 #lb #lbclose{padding:0;width:44px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -108,7 +104,6 @@ dialog h3{margin:0 0 6px;font-size:18px}dialog p{margin:0 0 14px;color:var(--mut
     <button class="iconbtn primary" id="upbtn" aria-label="Upload files" title="Upload"></button>
   </div>
 </header>
-<nav class="tabs" id="tabs"><span class="on">artifacts</span><a href="/ops">ops</a><a href="/notes">notes</a><a href="/skills">skills</a></nav>
 <input type="file" id="file" multiple hidden>
 <div class="bar"><input class="search" id="q" type="search" placeholder="search files…" autocomplete="off" enterkeyhint="search"><button class="iconbtn" id="refresh" aria-label="Refresh" title="Refresh"></button></div>
 <div class="chips" id="chips"></div>
@@ -269,7 +264,7 @@ function renderRepo(){
   if(q){if(rel.toLowerCase().indexOf(q)>=0){var o=repoObj(rel);o.disp=rel;files.push(o)}return}
   if(sl>=0){var d=rest.slice(0,sl);if(!seen[d]){seen[d]=1;dirs.push(d)}}else files.push(repoObj(rel))});
  dirs.sort();files.sort(function(a,b){return a.disp.localeCompare(b.disp)});S.vis=files;
- $('chips').innerHTML='';$('summary').textContent='repo · '+S.repo.length+' tracked files';$('foot').textContent='Read-only view of the files git tracks.';
+ $('chips').innerHTML='';$('summary').textContent='repo · '+S.repo.length+' files';$('foot').textContent='Read-only: git-tracked files, plus local agentbook books.';
  var h='<div class="crumb"><button class="chip" id="repoback">← '+(S.cwd.length?'back':'artifacts')+'</button><span>terminus/'+esc(S.cwd.join('/'))+'</span></div>';
  h+=dirs.map(function(d){return '<button class="dirrow" data-d="'+esc(d)+'"><span>📁</span><span class="n">'+esc(d)+'</span><span class="c">›</span></button>'}).join('');
  if(files.length)h+='<div class="items list">'+files.map(function(f,i){return tileHtml(f,i,'list')}).join('')+'</div>';

@@ -86,7 +86,7 @@ test("models parse: ids only, headers and decoration skipped, junk gives []", ()
 });
 
 test("transcript ids are strict folder stems", () => {
-  assert.equal(agyIdOk("1bdcc42c-81cd-4e0a-9ceb-a10e6d328c36"), true);
+  assert.equal(agyIdOk("11111111-2222-4333-8444-555555555555"), true);
   assert.equal(agyIdOk("../x"), false);
   assert.equal(agyIdOk(""), false);
   assert.equal(agyIdOk(null), false);

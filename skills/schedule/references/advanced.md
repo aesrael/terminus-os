@@ -8,6 +8,6 @@ Read this only when configuring agent harnesses or sealed delivery.
 
 ## Sealed delivery
 
-For agent jobs that must not deliver narration, use `--artifact /absolute/file-{date}.md` with optional `--gate "cmd {file}"` and `--receipt-cmd "cmd {file}"`. The runner removes stale output, runs the gate (must exit 0), then delivers the artifact or receipt's first line. Agent text stays in `fired.log`; failures deliver one `not delivered` line. Job shells do not define `$TERMINUS_DIR`, so use absolute paths. Morning briefs and catalyst sweeps enable this automatically from payload names; `premarket.py` feeds the brief's OVERNIGHT section.
+For agent jobs that must not deliver narration, use `--artifact /absolute/file-{date}.md` with optional `--gate "cmd {file}"` and `--receipt-cmd "cmd {file}"`. The runner removes stale output, runs the gate (must exit 0), then delivers the artifact or receipt's first line. Agent text stays in `fired.log`; failures deliver one `not delivered` line. Job shells do not define `$TERMINUS_DIR`, so use absolute paths. Morning briefs enable this automatically from payload names; `premarket.py` feeds the brief's OVERNIGHT section.
 
 `--start-marker` removes text above its first matching line. `--adaptive` honors a trailing `NEXT_RUN=YYYY-MM-DD HH:MM` and strips it before delivery.

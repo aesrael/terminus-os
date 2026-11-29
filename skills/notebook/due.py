@@ -27,9 +27,20 @@ DMY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|au
 MDY = re.compile(r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(20\d\d))?", re.I)
 WD = re.compile(r"\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b", re.I)
 HEAD = re.compile(r"^##\s+\w{3}\s+(\d{4}-\d\d-\d\d)")
-# Agent working notes, not user deadlines: sweep logs and playbook lessons
-# carry dates ("priced at 625 on 27 Oct") that are history, not commitments.
-SKIP_TOPICS = {"catalyst-watch", "playbook-lessons"}
+# Agent working notes, not user deadlines: their dates are history, not commitments. Topics to skip are listed
+# (one per line) in a local file that is never committed; no topic names live in this code.
+SKIP_FILE = os.path.expanduser("~/.config/terminus/notebook-skip-topics.txt")
+
+
+def _skip_topics():
+    try:
+        with open(SKIP_FILE, encoding="utf-8") as f:
+            return {line.strip() for line in f if line.strip() and not line.startswith("#")}
+    except OSError:
+        return set()
+
+
+SKIP_TOPICS = _skip_topics()
 STRUCT = re.compile(r"^Due:\s*(\d{4}-\d\d-\d\d)(?:\s*·\s*(.+))?$")
 
 

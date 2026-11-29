@@ -111,6 +111,10 @@ internal fun MainActivity.showDefaults() {
         }
         try { soundPickerLauncher.launch(pick) } catch (_: Exception) {}
     }
+    val quietValue: TextView = v.findViewById(R.id.defQuietValue)
+    fun renderQuiet() { quietValue.text = QuietHours.label(prefs.quietStart(), prefs.quietEnd()) }
+    renderQuiet()
+    v.findViewById<View>(R.id.defQuietRow).setOnClickListener { quietSheet(::renderQuiet) }
     v.findViewById<View>(R.id.defChannelSettings).setOnClickListener {
         try { startActivity(ChatNotify.channelSettings(this)) } catch (_: Exception) {}
     }
@@ -155,7 +159,7 @@ internal fun MainActivity.showDefaults() {
     val promptChevron: TextView = v.findViewById(R.id.defPromptChevron)
     fun renderPromptPreview() {
         val t = promptBox.text.toString()
-        promptPreview.text = if (t.isBlank()) "built-in" else "${t.length} chars"
+        promptPreview.text = if (t.isBlank()) "none" else "${t.length} chars"
         promptChevron.text = if (promptBox.visibility == View.VISIBLE) "⌃" else "›"
     }
     v.findViewById<View>(R.id.defPromptHeader).setOnClickListener {
@@ -390,4 +394,23 @@ internal fun MainActivity.pushDefaults(
             runOnUiThread { done(false, e.message ?: "network error") }
         }
     }.start()
+}
+
+/** Off, or a start hour then an end hour. Scheduled results stay silent in between; replies still ping. */
+internal fun MainActivity.quietSheet(changed: () -> Unit) {
+    val start = prefs.quietStart()
+    val end = prefs.quietEnd()
+    fun hours(title: String, picked: Int, skip: Int, next: (Int) -> Unit) =
+        showSelectSheet(title, (0..23).filter { it != skip }.map { h ->
+            SelectRow(QuietHours.hour(h), checked = h == picked, action = { next(h) })
+        })
+    showSelectSheet("Quiet hours", listOf(
+        SelectRow("Off", "Every result notifies", checked = start == end, action = { prefs.setQuiet(0, 0); changed() }),
+        SelectRow(if (start == end) "Set hours" else QuietHours.label(start, end), "Scheduled results arrive silently in these hours; replies still notify",
+            checked = start != end, action = {
+                hours("Quiet from", if (start == end) 22 else start, -1) { from ->
+                    hours("Quiet until", if (start == end) 7 else end, from) { to -> prefs.setQuiet(from, to); changed() }
+                }
+            }),
+    ))
 }

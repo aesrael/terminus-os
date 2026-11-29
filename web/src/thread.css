@@ -1,0 +1,136 @@
+/* The phone's font (scripts/assets.mjs). */
+@font-face { font-family: "Phone Roboto"; src: url("/assets/fonts/Roboto-Regular.ttf"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "Phone Roboto"; src: url("/assets/fonts/Roboto-Italic.ttf"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Phone Roboto"; src: url("/assets/fonts/Roboto-Medium.ttf"); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: "Phone Roboto"; src: url("/assets/fonts/Roboto-Bold.ttf"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "Phone Roboto"; src: url("/assets/fonts/Roboto-BoldItalic.ttf"); font-weight: 700; font-style: italic; font-display: swap; }
+:root { font-family: "Phone Roboto", Roboto, system-ui, sans-serif; }
+/* Thread header and composer: android res/layout/activity_main.xml. The messages themselves are the phone's
+   page inside the frame. Page colours are ChatMarkdown.threadCss's. */
+.thread { --page: #f5f1e6; background: var(--page); position: relative; }
+:root[data-theme="dark"] .thread { --page: #1a1712; }
+.thread .thread-head { display: flex; align-items: center; gap: 4px; min-height: 57px; padding: 8px 4px 0; border-bottom: 1px solid var(--line); position: relative; }
+.thread .thread-head .back { display: grid; place-items: center; width: 48px; height: 48px; padding: 0; font-size: 26px; color: var(--ink); text-decoration: none; }
+.thread .thread-head h1 { flex: 1; min-width: 0; margin: 0 0 0 8px; font-size: 14px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thread .model-chip { max-width: 140px; min-height: 28px; height: 28px; padding: 0 8px; border: 0; border-radius: 12px; background: transparent; color: var(--muted); font-size: 12px; line-height: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thread .thread-menu { width: 48px; height: 48px; border: 0; background: none; color: var(--muted); font-size: 20px; }
+.thread .offline { font-size: 12px; color: var(--err); }
+.thread .grow { flex: 1; }
+.phone-thread { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.phone-thread iframe { flex: 1; width: 100%; border: 0; background: var(--page); }
+.render-error { position: absolute; left: 12px; right: 12px; bottom: 8px; padding: 8px 12px; border: 1px solid var(--err); border-radius: 10px; background: var(--surface); color: var(--err); font-size: 14px; }
+.thread .composer { width: 100%; max-width: 728px; margin: 0 auto; padding: 8px 12px calc(12px + env(safe-area-inset-bottom)); }
+.thread .composer-row { display: flex; align-items: flex-end; gap: 6px; padding: 0; border: 0; background: none; }
+.composer-field { flex: 1; min-width: 0; display: flex; align-items: center; min-height: 56px; padding: 0 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+:root[data-theme="dark"] .composer-field { background: #262220; }
+.composer-field button { flex: none; width: 48px; height: 48px; display: grid; place-items: center; padding: 0; border: 0; background: none; }
+.composer-field .attach { font-size: 22px; color: var(--ink); }
+.thread .composer textarea { flex: 1; min-width: 0; min-height: 40px; max-height: 8em; padding: 8px; border: 0; background: none; resize: none; field-sizing: content; font-size: 16px; line-height: 1.5; }
+.composer-field textarea:first-child { padding-left: 12px; }
+.composer-field textarea::placeholder { color: var(--muted); }
+.composer-field .stop::before { content: ""; position: absolute; }
+.composer-field .stop i { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--clay); }
+.composer-field .stop i::after { content: ""; width: 13px; height: 13px; border-radius: 3px; background: #fff; }
+.send-round { flex: none; align-self: center; width: 42px; height: 42px; min-height: 42px; margin: 0 3px; padding: 0; border: 0; border-radius: 50%; background: var(--user-bg); color: var(--user-ink); font-size: 20px; line-height: 1; }
+.send-round:disabled { opacity: .45; }
+@media (max-width: 899px) { .send-round { min-height: 42px; } }
+/* Beside the list there is nowhere to go back to. */
+@media (min-width: 900px) { .thread .thread-head .back { display: none; } .thread .thread-head h1 { margin-left: 16px; } }
+/* A tapped picker keeps focus on a touch screen; the ring is for keyboards. */
+@media (pointer: coarse) { .thread .model-chip:focus-visible { outline: none; } }
+/* Header controls: model chip with the backend mark, context ring (ContextRingView), attachments. */
+.thread .thread-head button.model-chip { display: inline-flex; align-items: center; gap: 4px; flex: none; cursor: pointer; }
+.thread .model-chip svg { width: 12px; height: 12px; flex: none; }
+.thread .ring, .thread .head-btn { flex: none; display: grid; place-items: center; width: 32px; height: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 50%; background: none; }
+.ring circle { fill: none; stroke-width: 2.5; }
+.ring .track { stroke: var(--line); }
+.ring .used { stroke: var(--muted); stroke-linecap: round; }
+.ring.warm .used { stroke: var(--clay); }
+.ring.full .used { stroke: var(--err); }
+.ring .ceiling { stroke: var(--clay); stroke-width: 2; stroke-linecap: round; }
+.ring text { fill: var(--muted); font-size: 8.5px; text-anchor: middle; }
+.goal-strip { display: flex; align-items: center; background: var(--chip); }
+.thread .goal-strip button { border: 0; background: none; border-radius: 0; font-size: 12px; }
+.thread .goal-strip button:first-child { flex: 1; min-width: 0; text-align: left; padding: 6px 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Over the messages. */
+.phone-thread .jump { position: absolute; right: 16px; bottom: 12px; width: 48px; height: 48px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); font-size: 20px; box-shadow: 0 4px 12px #0003; }
+.phone-thread .quote-selection { position: absolute; left: 50%; transform: translateX(-50%); bottom: 12px; padding: 8px 16px; border: 0; border-radius: 18px; background: var(--user-bg); color: var(--user-ink); font-size: 14px; box-shadow: 0 4px 12px #0003; }
+/* Composer: waveform over the send arrow until there is something to send. */
+.composer-action { position: relative; flex: none; align-self: center; width: 48px; height: 48px; display: grid; place-items: center; }
+.composer-action .send-round { margin: 0; }
+.composer-action .mic { position: absolute; inset: 3px; display: grid; place-items: center; width: 42px; height: 42px; min-height: 42px; padding: 0; border: 0; border-radius: 50%; background: var(--user-bg); color: var(--user-ink); }
+.thread .composer .rec-status { display: block; width: fit-content; max-width: 100%; margin: 0 0 8px; padding: 6px 12px; border: 0; border-radius: 16px; background: var(--chip); color: var(--ink); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-status i { font-style: normal; color: var(--ok); }
+.slash { max-height: 220px; overflow-y: auto; margin: 0 0 6px; padding: 4px; list-style: none; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.slash .group { padding: 8px 10px 4px; font-size: 11px; font-weight: 700; color: var(--muted); }
+.thread .slash button { display: block; width: 100%; border: 0; background: none; text-align: left; padding: 8px 10px; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.slash button b { font-weight: 500; }
+.slash button span { color: var(--muted); }
+.quotes { display: grid; gap: 6px; max-height: 40vh; overflow-y: auto; margin-bottom: 6px; }
+.quote { display: grid; grid-template-columns: 1fr auto; gap: 2px 6px; padding: 8px 8px 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--clay); border-radius: 10px; background: var(--surface); }
+.quote span { font-size: 13px; color: var(--muted); white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.quote input { grid-column: 1; border: 0; background: none; font-size: 16px; padding: 4px 0; }
+.thread .quote button, .thread .preview button { grid-column: 2; grid-row: 1; border: 0; background: none; }
+.preview { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 14px; }
+.preview img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; }
+.preview span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Bottom sheet. */
+.sheet-back { position: fixed; z-index: 20; inset: 0; display: flex; align-items: flex-end; justify-content: center; background: #0006; }
+.sheet { width: 100%; max-width: 560px; max-height: 80vh; overflow-y: auto; padding: 16px 12px calc(16px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; background: var(--surface); color: var(--ink); }
+@media (min-width: 900px) { .sheet-back { align-items: center; } .sheet { border-radius: 20px; width: 440px; } }
+.sheet h2 { margin: 0 8px 8px; font-size: 18px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet ul { margin: 0; padding: 0; list-style: none; }
+.sheet li > button, .sheet li > div, .sheet li > a { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 52px; padding: 8px; border: 0; border-radius: 10px; background: none; text-align: left; color: inherit; text-decoration: none; }
+.sheet li > button:hover, .sheet li > a:hover { background: var(--chip); }
+.sheet li span { flex: 1; min-width: 0; display: grid; }
+.sheet li span[aria-hidden] { flex: none; width: 22px; text-align: center; }
+.sheet li b { font-weight: 400; font-size: 16px; }
+.sheet li small { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.sheet li i { font-style: normal; }
+.sheet li svg { flex: none; width: 22px; height: 22px; }
+.sheet .danger b { color: var(--err); }
+.sheet .files img, .sheet .files i { width: 44px; height: 44px; object-fit: cover; border-radius: 8px; display: grid; place-items: center; background: var(--chip); }
+.sheet .files span { overflow-wrap: anywhere; }
+.sheet form { display: grid; gap: 10px; padding: 0 8px; }
+.sheet input[type="text"], .sheet input[type="search"] { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: none; font-size: 16px; color: inherit; }
+.sheet .primary { width: 100%; min-height: 44px; margin-top: 8px; border: 0; border-radius: 12px; background: var(--user-bg); color: var(--user-ink); }
+.sheet .primary:disabled { opacity: .45; }
+.sheet .effort { display: flex; gap: 6px; padding: 0 8px 8px; }
+.sheet .effort button { flex: 1; border-radius: 10px; }
+.sheet .effort button.on { background: var(--user-bg); color: var(--user-ink); }
+.sheet .pick-backend { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 8px 8px; }
+.sheet .pick-backend button { display: inline-flex; align-items: center; gap: 6px; border-radius: 10px; }
+.sheet .pick-backend button.on { border-color: var(--ink); background: var(--chip); }
+.sheet .pick-backend svg { width: 14px; height: 14px; }
+/* Loading: the phone's placeholder bars over the frame until it has drawn. */
+.skeleton { position: absolute; inset: 0; display: flex; flex-direction: column; padding: 20px 16px; background: var(--page); opacity: .7; pointer-events: none; animation: pulse 1.2s ease-in-out infinite alternate; }
+.skeleton i { flex: none; height: 12px; margin-top: 10px; border-radius: 6px; background: var(--line); }
+.skeleton .me { align-self: flex-end; height: 40px; border-radius: 18px; background: var(--chip); }
+.skeleton .a { width: 200px; margin-top: 0; } .skeleton .b { width: 130px; margin-top: 32px; }
+.skeleton .l1 { margin: 24px 24px 0 0; } .skeleton .l2 { margin-right: 64px; } .skeleton .l3 { width: 150px; }
+.skeleton .l4 { margin: 24px 40px 0 0; } .skeleton .l5 { width: 210px; }
+@keyframes pulse { from { opacity: .4; } to { opacity: .8; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+/* Settings (sheet_defaults.xml): folding section cards with a summary line. */
+.settings-body { display: grid; gap: 8px; padding: 0 4px; }
+.settings-body > details { border: 1px solid var(--line); border-radius: 12px; }
+.settings-body summary { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 12px; cursor: pointer; list-style: none; }
+.settings-body summary::-webkit-details-marker { display: none; }
+.settings-body summary::after { content: "⌄"; color: var(--muted); }
+.settings-body details[open] > summary::after { content: "⌃"; }
+.settings-body summary b { font-weight: 500; }
+.settings-body summary small { flex: 1; min-width: 0; text-align: right; color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.settings-body > details > div { display: grid; gap: 4px; padding: 0 12px 12px; }
+.settings-body > details > div.effort { display: flex; padding: 0 12px 12px; }
+.set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; }
+.set-row > span { display: grid; }
+.set-row small { color: var(--muted); font-size: 13px; }
+.set-row select { min-width: 0; max-width: 55%; min-height: 40px; border-radius: 10px; font-size: 16px; text-overflow: ellipsis; }
+.settings-body .set-prompt > summary { padding: 8px 0; }
+.set-prompt textarea { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: none; font-size: 16px; resize: vertical; }
+.settings-body .set-action { min-height: 44px; border-radius: 12px; }
+.settings-body .set-action.danger { color: var(--err); }
+.settings-body p { margin: 4px; }
+.set-row input[type="checkbox"] { flex: none; width: 22px; height: 22px; accent-color: var(--clay); }
+.composer-action .mic svg { width: 24px; height: 24px; }
+.composer-action .mic path { stroke-width: 2; }

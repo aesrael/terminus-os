@@ -239,13 +239,22 @@ object ChatNotify {
         } catch (_: Exception) {}
     }
 
+    /** Pure: markdown as one readable line. A system notification shows text literally, so links keep only
+     *  their label and heading, bold, code and bullet marks go. */
+    fun plainNotice(md: String): String = md
+        .replace(Regex("!?\\[([^\\]]*)]\\([^)]*\\)"), "$1")
+        .replace(Regex("(?m)^\\s*#{1,6}\\s+"), "")
+        .replace(Regex("(?m)^\\s*[-*]\\s+"), "· ")
+        .replace("**", "").replace("`", "")
+        .replace(Regex("\\s+"), " ").trim()
+
     /** Schedule/system delivery landed in a job chat. Same channel (so the
      *  cog-picked tone plays), tap deep-links into the job thread.
      *  Per-chat ID so concurrent job pings don't overwrite each other. */
     fun notifyInbox(ctx: Context, job: String, preview: String, chatId: String? = null) {
         if (!hasPermission(ctx)) return
         ensureChannel(ctx)
-        val text = preview.replace(Regex("\\s+"), " ").trim().take(160)
+        val text = plainNotice(preview).take(160)
             .ifBlank { "New delivery." }
         val title = if (job.isBlank()) "Terminus" else "Terminus · $job"
         try {

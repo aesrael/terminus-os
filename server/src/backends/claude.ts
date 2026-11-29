@@ -65,6 +65,9 @@ import { claudeCompactOutcome, claudeForkTranscript, claudeInitSessionId, claude
 import { markOwned, readOwned } from "../session-ownership.js";
 import { claudeBackgroundFields, publishBackground } from "../background-log.js";
 import { appendInbox } from "../inbox.js";
+import { cleanSessionPreview, readSessionPreview, readSessionThumb } from "../session-preview.js";
+import { fileVersion, readThread } from "../claude-history.js";
+import { summarizeToolInput } from "../tool-summary.js";
 
 export { FALLBACK_BIN_DIRS } from "./bin.js";
 
@@ -505,6 +508,8 @@ interface ClaudeTurn {
   followers?: ClaudeTurn[];
   /** Set on a steered message's own record: the running turn it was folded into. */
   steeredInto?: ClaudeTurn;
+  /** What was written into the running turn for it, to find it in the transcript. */
+  steerText?: string;
   /** The terminal event, kept so a message steered at the last moment can still settle from it. */
   final?: BackendEvent;
 }
@@ -613,6 +618,64 @@ function claudeLineText(content: unknown): string {
     .join("\n");
 }
 
+/** The end of a file: a turn's own lines are near it. */
+function readTail(file: string, bytes: number): string {
+  const fd = openSync(file, "r");
+  try {
+    const size = statSync(file).size;
+    const start = Math.max(0, size - bytes);
+    const buf = Buffer.alloc(size - start);
+    readSync(fd, buf, 0, buf.length, start);
+    const text = buf.toString("utf8");
+    return start ? text.slice(text.indexOf("\n") + 1) : text;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Pure: the reply to a turn and to each message written into it while it ran, read from the end of its
+ *  transcript: each one's last text before the next message. `last` (the turn's result) answers the final one.
+ *  "" means answered together with the next: Claude took that message mid-work (a queued_command attachment),
+ *  or wrote nothing before the next arrived. Null when the messages can't all be found. */
+export function steeredReplies(raw: string, steered: string[], last: string): string[] | null {
+  const rows: Array<{ user: boolean; text: string; midTurn?: boolean }> = [];
+  for (const ln of raw.split("\n")) {
+    let o: Record<string, unknown>;
+    try { o = JSON.parse(ln) as Record<string, unknown>; } catch { continue; }
+    if (o.isSidechain === true || o.isMeta === true || o.parent_tool_use_id) continue;
+    const att = asRecord(o.attachment);
+    if (o.type === "attachment" && att.type === "queued_command") {
+      const prompt = stripAgentbook(textOf(att.prompt)).trim();
+      if (prompt) rows.push({ user: true, text: prompt, midTurn: true });
+      continue;
+    }
+    if (o.type !== "user" && o.type !== "assistant") continue;
+    const text = claudeLineText(asRecord(o.message).content).trim();
+    if (text) rows.push({ user: o.type === "user", text: o.type === "user" ? stripAgentbook(text).trim() : text });
+  }
+  const same = (row: string, sent: string) => {
+    const want = stripAgentbook(sent).trim();
+    return row === want || (want.length > 40 && row.includes(want.slice(-200)));
+  };
+  // Each message where it entered the conversation, found from the end, in order.
+  const at: number[] = [];
+  let end = rows.length;
+  for (let k = steered.length - 1; k >= 0; k--) {
+    let i = end - 1;
+    while (i >= 0 && !(rows[i].user && same(rows[i].text, steered[k]))) i--;
+    if (i < 0) return null;
+    at.unshift(i);
+    end = i;
+  }
+  const lastText = (from: number, to: number) => {
+    if (rows[to].midTurn) return "";
+    for (let i = to - 1; i > from; i--) { if (rows[i].user) return ""; if (rows[i].text) return rows[i].text; }
+    return "";
+  };
+  const before = rows.slice(0, at[0]).map((r) => r.user).lastIndexOf(true);
+  return [lastText(before, at[0]), ...at.slice(0, -1).map((a, k) => lastText(a, at[k + 1])), last];
+}
+
 /** Readable user/assistant text rows from one session jsonl. Tool results,
  *  sidechains, meta rows and slash-command echoes are skipped. */
 export function claudeTranscript(raw: string): HistoryResult["messages"] {
@@ -641,17 +704,17 @@ export function claudeSessionList(dir: string, limit: number): RemoteSession[] {
   try { names = readdirSync(dir); } catch { return []; }
   // Stat everything (cheap), keep the newest `limit`, and only then read heads: a project
   // with hundreds of sessions must not cost hundreds of synchronous 64 KB reads per request.
-  const files: Array<{ id: string; file: string; mtime: number }> = [];
+  const files: Array<{ id: string; file: string; mtime: number; exactMtime: number; size: number }> = [];
   for (const n of names) {
     const id = n.endsWith(".jsonl") ? n.slice(0, -6) : "";
     if (!CLAUDE_SESSION_ID.test(id)) continue;
     const file = join(dir, n);
-    try { files.push({ id, file, mtime: Math.round(statSync(file).mtimeMs) }); } catch { /* vanished: skip */ }
+    try { const st = statSync(file); files.push({ id, file, mtime: Math.round(st.mtimeMs), exactMtime: st.mtimeMs, size: st.size }); } catch { /* vanished: skip */ }
   }
   files.sort((a, b) => b.mtime - a.mtime);
   const rows: RemoteSession[] = [];
   const buf = Buffer.alloc(65536);
-  for (const { id, file, mtime } of files.slice(0, Math.max(0, limit))) {
+  for (const { id, file, mtime, exactMtime, size } of files.slice(0, Math.max(0, limit))) {
     let title = "";
     try {
       const fd = openSync(file, "r");
@@ -659,10 +722,12 @@ export function claudeSessionList(dir: string, limit: number): RemoteSession[] {
         const n = readSync(fd, buf, 0, buf.length, 0);
         const head = buf.toString("utf8", 0, n);
         const first = claudeTranscript(head.slice(0, head.lastIndexOf("\n") + 1)).find((m) => m.role === "user");
-        title = (first?.text ?? "").replace(/\s+/g, " ").slice(0, 80);
+        title = (cleanSessionPreview(first?.text) ?? "").slice(0, 80);
       } finally { closeSync(fd); }
     } catch { /* unreadable file: still listed, untitled */ }
-    rows.push({ remoteSessionId: id, title, updatedAt: mtime });
+    const preview = readSessionPreview(file, { mtime: exactMtime, size });
+    const thumb = readSessionThumb(file);
+    rows.push({ remoteSessionId: id, title, updatedAt: mtime, ...(preview ? { preview } : {}), ...(thumb ? { thumb } : {}) });
   }
   return rows;
 }
@@ -1077,8 +1142,9 @@ export class ClaudeAdapter implements BackendAdapter {
     }
   }
 
-  private follow(target: ClaudeTurn, f: ClaudeTurn): void {
+  private follow(target: ClaudeTurn, f: ClaudeTurn, text: string): void {
     f.steeredInto = target;
+    f.steerText = text;
     f.queued = false;
     (target.followers ??= []).push(f);
     if (target.final) this.settleFollower(f, target.final);
@@ -1092,7 +1158,7 @@ export class ClaudeAdapter implements BackendAdapter {
     if (!target || !this.writeSteer(target, args.text)) return null;
     const f = this.newTurn(args, Promise.resolve(), () => {});
     this.turns.set(args.turnId, f);
-    this.follow(target, f);
+    this.follow(target, f, args.text);
     console.log(`claude steer: chat=${args.chatId} turn=${args.turnId} into=${target.terminusTurnId}`);
     return { accepted: true, remoteSessionId: target.canonicalSessionId ?? "", remoteTurnId: null, steered: true };
   }
@@ -1121,19 +1187,22 @@ export class ClaudeAdapter implements BackendAdapter {
     }
     if (!target) return no(`no steerable turn (session=${rec.canonicalSessionId ?? "none"})`);
     if (!this.writeSteer(target, rec.args.text)) return no("stdin write failed");
-    this.follow(target, rec);
+    this.follow(target, rec, rec.args.text);
     console.log(`claude steer: chat=${chatId} turn=${turnId} into=${target.terminusTurnId} (was waiting)`);
     return true;
   }
 
-  /** A steered message ends exactly when the turn it was folded into ends, with the same outcome. */
-  private settleFollower(f: ClaudeTurn, parentFinal: BackendEvent): void {
+  /** A steered message ends exactly when the turn it was folded into ends, with the same outcome; a reply
+   *  written for it alone comes as its own text (splitSteered). */
+  private settleFollower(f: ClaudeTurn, parentFinal: BackendEvent, own?: { text: string; remoteMessageId: string }): void {
     if (f.settled) return;
     f.settled = true;
     const parent = f.steeredInto;
     f.result = parent?.result ?? null;
     f.interruptedByUs = parent?.interruptedByUs ?? false;
-    const ev = { ...parentFinal, turnId: f.terminusTurnId } as BackendEvent;
+    const ev = (own !== undefined && parentFinal.type === "turn.completed"
+      ? { ...parentFinal, turnId: f.terminusTurnId, ...own }
+      : { ...parentFinal, turnId: f.terminusTurnId }) as BackendEvent;
     f.final = ev;
     this.deliver(f, ev);
     f.emit = null;
@@ -1141,10 +1210,28 @@ export class ClaudeAdapter implements BackendAdapter {
     setTimeout(() => { if (this.turns.get(f.terminusTurnId) === f) this.turns.delete(f.terminusTurnId); }, 600_000).unref?.();
   }
 
-  private settleFollowers(rec: ClaudeTurn, terminal: BackendEvent): void {
+  private settleFollowers(rec: ClaudeTurn, terminal: BackendEvent, split?: Array<{ text: string; remoteMessageId: string }> | null): void {
     rec.final = terminal;
-    for (const f of rec.followers ?? []) this.settleFollower(f, terminal);
+    (rec.followers ?? []).forEach((f, i) => this.settleFollower(f, terminal, split?.[i + 1]));
     rec.followers = undefined;
+  }
+
+  /** A turn that took messages while it ran answered each in turn, but its result holds only the last answer.
+   *  The transcript has them all: one text per message, or null to fall back to one shared reply. */
+  private splitSteered(rec: ClaudeTurn, last: string): Array<{ text: string; remoteMessageId: string }> | null {
+    const steered = rec.followers?.map((f) => f.steerText ?? "") ?? [];
+    if (!steered.length || !rec.canonicalSessionId || steered.some((t) => !t)) return null;
+    let texts: string[] | null = null;
+    try {
+      const file = claudeSessionFile(rec.canonicalSessionId);
+      texts = file ? steeredReplies(readTail(file, 4_000_000), steered, last) : null;
+    } catch { /* one shared reply, as before */ }
+    if (!texts) return null;
+    const ids = [rec.terminusTurnId, ...(rec.followers ?? []).map((f) => f.terminusTurnId)];
+    // One answered together with the next carries that reply and its id, so it shows once.
+    const out = texts.map((text, i) => ({ text, remoteMessageId: ids[i] }));
+    for (let i = out.length - 2; i >= 0; i--) if (!out[i].text) out[i] = { ...out[i + 1] };
+    return out;
   }
 
   /** Cancel a queued (not-yet-spawned) turn: no process ever starts. */
@@ -1295,16 +1382,20 @@ export class ClaudeAdapter implements BackendAdapter {
     const own = readClaudeTitles();
     return rows.map((r) => (own[r.remoteSessionId] ? { ...r, title: own[r.remoteSessionId] } : r));
   }
+  historyVersion(args: HistoryArgs): string | null {
+    const file = args.view === "thread" && CLAUDE_SESSION_ID.test(args.remoteSessionId) ? claudeSessionFile(args.remoteSessionId) : null;
+    return file ? fileVersion(file) : null;
+  }
   async history(args: HistoryArgs): Promise<HistoryResult> {
     if (!CLAUDE_SESSION_ID.test(args.remoteSessionId)) {
       throw new BackendError("invalid_request", "bad session id", false, "claude", "history");
     }
     const file = claudeSessionFile(args.remoteSessionId);
     if (!file) throw new BackendError("session_not_found", "no such session", false, "claude", "history");
-    let raw: string;
-    try { raw = readFileSync(file, "utf8"); }
+    let rows: HistoryResult["messages"];
+    try { rows = args.view === "thread" ? await readThread(file, summarizeToolInput) : claudeTranscript(readFileSync(file, "utf8")); }
     catch { throw new BackendError("session_not_found", "no such session", false, "claude", "history"); }
-    return { messages: claudeTranscript(raw).slice(-(args.limit ?? 200)) };
+    return { messages: rows.slice(-(args.limit ?? 200)) };
   }
   /** A title set from the phone wins; else one Claude Code stored in the transcript; else "". */
   async getTitle(args: SessionArgs): Promise<string> {
@@ -1565,8 +1656,10 @@ export class ClaudeAdapter implements BackendAdapter {
       console.log(`claude turn failed: turn=${rec.terminusTurnId} ${safeMessage(why || "(empty result)").slice(0, 500)} subtype=${rec.result?.subtype} isError=${rec.result?.isError} detail=${safeMessage(rec.result?.detail ?? "").slice(0, 400)}`);
       terminal = { type: "turn.failed", turnId: rec.terminusTurnId, code: mapped.code, message: safeMessage(why) || mapped.message, retryable: mapped.retryable };
     }
+    const split = out.state === "completed" ? this.splitSteered(rec, out.text) : null;
+    if (split && terminal.type === "turn.completed") terminal = { ...terminal, ...split[0] };
     this.deliver(rec, terminal);
-    this.settleFollowers(rec, terminal);
+    this.settleFollowers(rec, terminal, split);
     rec.emit = null;
     // Match the server turn-result TTL: forget the record 10min after settle.
     setTimeout(() => {

@@ -11,8 +11,8 @@ class DeliveryContextTest {
 
     @Test fun deliveriesSinceLastUserMessageOnly() {
         val msgs = listOf(u("hi", "t1"), reply("hello", "t1"), delivery("old brief"), u("thanks", "t2"), reply("np", "t2"),
-            delivery("Brief: car insurance ends today"), ChatMessage("event", "needs you\nApprove the order"), u("do that", "t3"))
-        assertEquals(listOf("Brief: car insurance ends today", "needs you\nApprove the order"), DeliveryContext.collect(msgs, "t3"))
+            delivery("Brief: library card ends today"), ChatMessage("event", "needs you\nApprove the order"), u("do that", "t3"))
+        assertEquals(listOf("Brief: library card ends today", "needs you\nApprove the order"), DeliveryContext.collect(msgs, "t3"))
     }
 
     @Test fun ownRepliesAndPlaceholdersAreNotDeliveries() {
