@@ -5,6 +5,10 @@
 <h1 align="center">Terminus</h1>
 
 <p align="center">
+  <a href="https://github.com/aesrael/terminus-os/actions/workflows/android.yml"><img src="https://github.com/aesrael/terminus-os/actions/workflows/android.yml/badge.svg" alt="Android build"></a>
+</p>
+
+<p align="center">
   A phone-first home for your AI coding agents.<br>
   One chat app, one set of skills, one memory, for OpenCode, Codex, Claude and Agy.
 </p>
