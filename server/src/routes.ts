@@ -17,6 +17,7 @@ import { handleDelegateTranscript } from "./delegate-transcript.js";
 import { handleRender, handleRenderFrame } from "./render.js";
 import { handleAct, handleCookies, handleOpen, handleProfileDelete, handleProfileEnsure, handleProfileList, handleScrape, handleScrapeGet, handleScreenshotGet } from "./browser.js";
 import { handleGoalArm, handleGoalControl, handleGoalGet } from "./goals.js";
+import type { ClientInfo } from "./clients.js";
 import { handleHandoffContext } from "./handoff.js";
 import { handleInboxGet, handleInboxPost, handleUnread, streamChats } from "./inbox.js";
 import { handleListen } from "./listen.js";
@@ -32,6 +33,8 @@ export interface RouteContext {
   res: ServerResponse;
   /** The request path without its query string or trailing slashes. */
   path: string;
+  /** What the caller says it is (clients.ts); null from a script or an older app. */
+  client?: ClientInfo | null;
 }
 
 export type Method = "GET" | "POST" | "DELETE";

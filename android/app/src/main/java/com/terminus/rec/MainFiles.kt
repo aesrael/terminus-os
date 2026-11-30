@@ -11,15 +11,8 @@ import java.io.File
 
 /** Authenticated downloads and the file and gallery viewers. Extension functions of [MainActivity], moved out of it unchanged. */
 
-/** True for URLs served by our server (gallery/files/ops/notes/echo),
- *  on Tailnet (LAN fallback host only when the flag is on). */
-internal fun MainActivity.isServerUrl(u: String): Boolean {
-    if (!u.startsWith("http://") && !u.startsWith("https://")) return false
-    val base = prefs.serverUrl().trimEnd('/')
-    if (base.isNotBlank() && u.startsWith(base)) return true
-    if (OpencodeApi.LAN_FALLBACK_ENABLED && u.startsWith(OpencodeApi.LAN_BASE)) return true
-    return ChatMarkdown.serverLocalPath(u)
-}
+/** True for links to our server, which may carry the password ([ServerLinks]: decided by host, never path). */
+internal fun MainActivity.isServerUrl(u: String): Boolean = ServerLinks.isOwn(u)
 
 /** Route an attachment/file URL exactly like a thread tap: images in
  *  the viewer, server text in-app, everything else to the system. */
@@ -99,7 +92,10 @@ internal fun MainActivity.downloadFile(url: String, userAgent: String, contentDi
             as android.app.DownloadManager
         val name = android.webkit.URLUtil.guessFileName(url, contentDisposition, mime)
         val req = android.app.DownloadManager.Request(android.net.Uri.parse(url)).apply {
-            if (tok.isNotBlank()) addRequestHeader("Authorization", "Bearer $tok")
+            if (isServerUrl(url)) {
+                if (tok.isNotBlank()) addRequestHeader("Authorization", "Bearer $tok")
+                addRequestHeader(ClientTag.HEADER, ClientTag.value())
+            }
             if (userAgent.isNotBlank()) addRequestHeader("User-Agent", userAgent)
             setTitle(name)
             setNotificationVisibility(
@@ -141,6 +137,7 @@ internal fun MainActivity.authedResponse(u: String, headers: Map<String, String>
             conn.setRequestProperty(k, v)
         }
         conn.setRequestProperty("Authorization", "Bearer $tok")
+        conn.tagged()
         headers["Range"]?.takeUnless { it.isBlank() }?.let { conn.setRequestProperty("Range", it) }
         conn.connectTimeout = 15000
         conn.readTimeout = 30000
@@ -362,6 +359,7 @@ internal fun MainActivity.downloadUrl(name: String, url: String) {
                 if (isServerUrl(url)) {
                     val tok = prefs.token()
                     if (tok.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $tok")
+                    conn.tagged()
                 }
                 conn.connect()
                 if (conn.responseCode !in 200..299) throw java.io.IOException("http ${conn.responseCode}")

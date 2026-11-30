@@ -666,9 +666,10 @@ class SessionAdapter(
         return try {
             if (ref.startsWith("http://") || ref.startsWith("https://")) {
                 val b = okhttp3.Request.Builder().url(withToken(ref)).get()
-                val tok = tokenProvider()
-                if (tok.isNotBlank() && serverLocalPath(ref)) {
-                    b.header("Authorization", "Bearer $tok")
+                if (ServerLinks.isOwn(ref)) {
+                    b.tagged()
+                    val tok = tokenProvider()
+                    if (tok.isNotBlank() && ChatMarkdown.serverLocalPath(ref)) b.header("Authorization", "Bearer $tok")
                 }
                 thumbClient.newCall(b.build()).execute().use { res ->
                     if (!res.isSuccessful) return null
@@ -705,12 +706,6 @@ class SessionAdapter(
     /** Identity since cookie auth: the header carries the pass, never
      *  the URL. Kept so the thumbnail loader call site keeps compiling. */
     private fun withToken(url: String): String = url
-
-    private fun serverLocalPath(url: String): Boolean {
-        val path = try { java.net.URI(url).path ?: "" } catch (_: Exception) { "" }
-        return path.startsWith("/terminus/") || path == "/terminus" ||
-            path.startsWith("/ops") || path.startsWith("/notes") || path.startsWith("/echo")
-    }
 
     companion object {
         fun isImagePath(p: String?): Boolean {

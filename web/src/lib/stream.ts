@@ -1,4 +1,5 @@
 import { sseParser } from "./sse.ts";
+import { labelled } from "./client.ts";
 
 /** The server pings every 20s; silence this long means the connection is dead, whatever the socket says. */
 const STALL_MS = 75_000;
@@ -27,7 +28,7 @@ export function openStream(
         const p = params();
         const query = new URLSearchParams({ chatId: p.chatId, sessionID: p.sessionID, backend: p.backend, since: String(p.since) });
         arm();
-        const res = await fetch(`/api/stream?${query}`, { credentials: "same-origin", signal: ctl.signal, headers: { Accept: "text/event-stream" } });
+        const res = await fetch(`/api/stream?${query}`, { credentials: "same-origin", signal: ctl.signal, headers: labelled({ Accept: "text/event-stream" }) });
         if (!res.ok || !res.body) throw new Error(`stream ${res.status}`);
         onUp(true);
         attempt = 0;

@@ -91,6 +91,8 @@ import { repoRoot, runDir } from "./paths.js";
 import { skillCommands } from "./backends/claude-commands.js";
 import type { CommandOption } from "./backends/types.js";
 import { SEED_BASE, systemPromptBuiltin } from "./system-prompt.js";
+import { isRetentionChoice, retentionDays, saveRetentionDays } from "./retention.js";
+import { clientSessions } from "./clients.js";
 import { incognitoText } from "./incognito.js";
 import { shutdownTargets } from "./lifecycle.js";
 import { markOwned, readOwned } from "./session-ownership.js";
@@ -207,6 +209,8 @@ export type DefaultsPatch = {
   defaultModel?: string;
   systemPrompt?: string;
   restorePrevious?: boolean;
+  /** Gallery retention (retention.ts), stored on its own; 0 = never delete. */
+  artifactDays?: number;
 };
 
 const DEFAULTS_FILE = join(RUN_DIR, "chat-defaults.json");
@@ -364,6 +368,10 @@ export function sanitizeDefaultsInput(
       return { ok: false, error: "bad compactAt" };
     patch.compactAt = n;
   }
+  if ("artifactDays" in b) {
+    if (!isRetentionChoice(b.artifactDays)) return { ok: false, error: "bad artifactDays" };
+    patch.artifactDays = b.artifactDays;
+  }
   if ("restorePrevious" in b) {
     if (typeof b.restorePrevious !== "boolean") return { ok: false, error: "bad restorePrevious" };
     patch.restorePrevious = b.restorePrevious;
@@ -426,7 +434,8 @@ export async function handleDefaultsGet(_req: IncomingMessage, res: ServerRespon
     )) as { model?: unknown };
     if (typeof cfg?.model === "string" && cfg.model) serverDefault = cfg.model;
   } catch { /* best-effort: field stays blank */ }
-  json(res, 200, { defaultBackend: d.defaultBackend, defaultModels: d.defaultModels, defaultModel: d.defaultModel, systemPrompt: d.systemPrompt, seedVersion: d.seedVersion, hasPrevious: d.previousSystemPrompt.length > 0, serverDefault, compactAt: d.compactAt });
+  json(res, 200, { defaultBackend: d.defaultBackend, defaultModels: d.defaultModels, defaultModel: d.defaultModel, systemPrompt: d.systemPrompt, seedVersion: d.seedVersion, hasPrevious: d.previousSystemPrompt.length > 0, serverDefault, compactAt: d.compactAt, artifactDays: retentionDays(),
+    activeSessions: clientSessions.active().map(({ type, name, version, lastSeen }) => ({ type, name, version, lastSeen })) });
 }
 
 /** POST /api/defaults — validate + persist. A non-blank defaultModel is
@@ -447,6 +456,19 @@ export async function handleDefaultsPost(req: IncomingMessage, res: ServerRespon
   }
   const stored = await loadDefaults();
   const next = applyDefaultsPatch(stored, clean.value);
+  const { artifactDays, ...chatPatch } = clean.value;
+  const reply = (validated: boolean) => json(res, 200, { ok: true, defaultBackend: next.defaultBackend, defaultModels: next.defaultModels, defaultModel: next.defaultModel, systemPrompt: next.systemPrompt, compactAt: next.compactAt, artifactDays: retentionDays(), validated });
+  // Retention alone touches no chat default, so it never waits on a model catalog.
+  if (artifactDays !== undefined && !Object.keys(chatPatch).length) {
+    try {
+      saveRetentionDays(artifactDays);
+    } catch {
+      json(res, 500, { error: "save failed" });
+      return;
+    }
+    reply(true);
+    return;
+  }
   if (clean.value.systemPrompt !== undefined && clean.value.systemPrompt !== stored.systemPrompt) {
     next.seedVersion = stored.seedVersion + 1;
     next.previousSystemPrompt = stored.systemPrompt;
@@ -512,13 +534,14 @@ export async function handleDefaultsPost(req: IncomingMessage, res: ServerRespon
   }
   try {
     await saveDefaults(next);
+    if (artifactDays !== undefined) saveRetentionDays(artifactDays);
   } catch {
     json(res, 500, { error: "save failed" });
     return;
   }
   console.log("opencode-proxy defaults: updated");
   void import("./backends/codex.js").then((m) => m.applyCodexCompactAt(next.compactAt)).catch(() => {});
-  json(res, 200, { ok: true, defaultBackend: next.defaultBackend, defaultModels: next.defaultModels, defaultModel: next.defaultModel, systemPrompt: next.systemPrompt, compactAt: next.compactAt, validated });
+  reply(validated);
 }
 
 function makeClient() {

@@ -2,6 +2,7 @@
  *  they are shown in a frame with the page's own styles and scripts (public/phone-bridge.js). */
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Page } from "../lib/page.ts";
+import { labelled } from "../lib/client.ts";
 import { loadChat, saveChat } from "../lib/saved.ts";
 import { isDark } from "../lib/theme.ts";
 
@@ -27,7 +28,7 @@ async function render<T>(request: object): Promise<T> {
   const { body, gzip } = await packed(JSON.stringify(request));
   const res = await fetch("/api/render", {
     method: "POST", credentials: "same-origin",
-    headers: { "Content-Type": "application/json", ...(gzip ? { "Content-Encoding": "gzip" } : {}) },
+    headers: labelled({ "Content-Type": "application/json", ...(gzip ? { "Content-Encoding": "gzip" } : {}) }),
     body, signal: AbortSignal.timeout(30_000),
   });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
@@ -155,7 +156,7 @@ export function PhoneThread(props: { page: Page | null; cacheKey?: string; chatI
       for (const id of w.__web.liveWorkers()) {
         if (!id || finished.has(id)) continue;
         try {
-          const res = await fetch(`/api/delegate/${encodeURIComponent(id)}`, { credentials: "same-origin" });
+          const res = await fetch(`/api/delegate/${encodeURIComponent(id)}`, { credentials: "same-origin", headers: labelled() });
           if (res.status === 404) { finished.add(id); w.__wk?.(id, null, "Ended"); continue; }
           if (!res.ok) continue;
           const transcript = (await res.json()) as { status?: string };

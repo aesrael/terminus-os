@@ -7,7 +7,7 @@ import { Rows, Sheet } from "./Sheet.tsx";
 
 export function Echo({ shown }: { shown: boolean }) {
   const [list, setList] = useState<Recording[] | null>(null);
-  const [days, setDays] = useState(7);
+  const [days, setDays] = useState(30);
   const [error, setError] = useState("");
   /** Days opened or closed by hand; otherwise only the newest is open. */
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -20,7 +20,7 @@ export function Echo({ shown }: { shown: boolean }) {
     if (!shown) return;
     let gone = false;
     api.gallery().then(
-      (g) => { if (!gone) { setList(recordingsOf(g)); setDays(g.retentionDays ?? 7); setError(""); } },
+      (g) => { if (!gone) { setList(recordingsOf(g)); setDays(g.retentionDays ?? 30); setError(""); } },
       (e: Error) => { if (!gone) setError(e.message); },
     );
     return () => { gone = true; };
@@ -89,7 +89,7 @@ export function Echo({ shown }: { shown: boolean }) {
             )}
           </div>
         ))}
-        {list && <p class="echo-note">The server keeps recordings for {days} days.</p>}
+        {list && <p class="echo-note">{days ? `The server keeps recordings for ${days} days.` : "The server keeps recordings until you delete them."}</p>}
         <audio ref={player} onEnded={() => setPlaying("")} />
       </div>
       {menu && (

@@ -49,6 +49,7 @@ internal fun MainActivity.showDefaults() {
     wireSection(R.id.defSectionChatHeader, R.id.defSectionChatBody, R.id.defSectionChatArrow, true)
     wireSection(R.id.defSectionVoiceHeader, R.id.defSectionVoiceBody, R.id.defSectionVoiceArrow, false)
     wireSection(R.id.defSectionAppearanceHeader, R.id.defSectionAppearanceBody, R.id.defSectionAppearanceArrow, false)
+    wireSection(R.id.defSectionFilesHeader, R.id.defSectionFilesBody, R.id.defSectionFilesArrow, false)
     // Connection opens by itself on first run (no password yet), where it is what the person needs.
     wireSection(R.id.defSectionConnHeader, R.id.defSectionConnBody, R.id.defSectionConnArrow, prefs.token().isBlank())
     wireSection(R.id.defSectionAdvancedHeader, R.id.defSectionAdvancedBody, R.id.defSectionAdvancedArrow, false)
@@ -175,6 +176,48 @@ internal fun MainActivity.showDefaults() {
     var compactAt = 0
     fun renderCompact() { compactValue.text = if (compactAt <= 0) "Default" else "${compactAt / 1000}k tokens" }
     renderCompact()
+    // Files: one retention period for every client. The card shows once the server reports it.
+    var keepDays = -1
+    val filesCard: View = v.findViewById(R.id.defFilesCard)
+    val keepValue: TextView = v.findViewById(R.id.defKeepValue)
+    val filesSummary: TextView = v.findViewById(R.id.defFilesSummary)
+    fun renderKeep() {
+        filesCard.visibility = if (keepDays >= 0) View.VISIBLE else View.GONE
+        keepValue.text = Retention.label(keepDays)
+        filesSummary.text = Retention.summary(keepDays)
+    }
+    // Applies at once; a failed save puts the old period back.
+    fun saveKeep(days: Int) {
+        val was = keepDays
+        keepDays = days
+        renderKeep()
+        Thread {
+            try {
+                OpencodeApi.postDefaults(prefs.serverUrl(), prefs.token(), null, null, artifactDays = days)
+            } catch (_: Exception) {
+                runOnUiThread {
+                    keepDays = was
+                    renderKeep()
+                    android.widget.Toast.makeText(this, "Couldn't save. The server is unchanged.", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
+    }
+    v.findViewById<View>(R.id.defKeepRow).setOnClickListener {
+        showSelectSheet("Delete artifacts after", Retention.choices(keepDays).map { days ->
+            SelectRow(Retention.label(days), checked = days == keepDays, action = {
+                // A shorter period asks first, since what it deletes is gone.
+                if (!Retention.keepsLess(keepDays, days)) saveKeep(days)
+                else androidx.appcompat.app.AlertDialog.Builder(this, R.style.CreamDialog)
+                    .setTitle("Delete files older than $days days?")
+                    .setMessage("They can't be recovered.")
+                    .setPositiveButton("Delete") { _, _ -> saveKeep(days) }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            })
+        })
+    }
+    val activeNow: TextView = v.findViewById(R.id.defActiveNow)
     // Current server values fill the sheet; a user edit in flight wins.
     Thread {
         try {
@@ -183,6 +226,11 @@ internal fun MainActivity.showDefaults() {
                 noteLanFallback(activeSessionId)
                 compactAt = cur.compactAt
                 renderCompact()
+                keepDays = cur.artifactDays
+                renderKeep()
+                val active = ClientTag.activeLine(cur.activeSessions)
+                activeNow.text = "Active now: $active"
+                activeNow.visibility = if (active.isEmpty()) View.GONE else View.VISIBLE
                 if (!promptDirty) {
                     promptBox.setText(cur.systemPrompt)
                     // Only a loaded value may travel: if this fetch

@@ -55,6 +55,7 @@ object WebAssetCache {
                 if (!meta.isFile || !f.isFile) return@Thread
                 val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
                 c.setRequestProperty("Authorization", "Bearer $token")
+                c.tagged()
                 c.setRequestProperty("Range", "bytes=0-0")
                 c.connectTimeout = 8000; c.readTimeout = 8000
                 c.connect()

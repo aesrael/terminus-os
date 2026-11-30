@@ -23,7 +23,7 @@ class JobsBridge(private val prefs: Prefs, private val chatId: () -> String?, pr
             var msg = ""
             try {
                 val base = prefs.serverUrl().trimEnd('/')
-                val req = Request.Builder().url("$base/api/background/stop")
+                val req = Request.Builder().url("$base/api/background/stop").tagged()
                     .header("Authorization", "Bearer " + prefs.token())
                     .post(JSONObject().put("chatId", chat).put("label", cmd).toString().toRequestBody("application/json".toMediaType()))
                     .build()

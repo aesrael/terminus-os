@@ -30,10 +30,16 @@ class LinkRenderTest {
     }
 
     @Test fun `server urls carry token, external stay clean`() {
-        val html = ChatMarkdown.bodyHtml("[v](https://srv/terminus/2026-10-14/a.mp4)", token = "secret")
-        assertTrue(html.contains("token=secret"))
-        val ext = ChatMarkdown.bodyHtml("see https://x.test/a.png ok", token = "secret")
-        assertFalse(ext.contains("secret"))
+        val before = ServerLinks.configured
+        ServerLinks.configured = { "https://srv" }
+        try {
+            val html = ChatMarkdown.bodyHtml("[v](https://srv/terminus/2026-10-14/a.mp4)", token = "secret")
+            assertTrue(html.contains("token=secret"))
+            val ext = ChatMarkdown.bodyHtml("see https://x.test/terminus/2026-10-14/a.png ok", token = "secret")
+            assertFalse(ext.contains("secret"))
+        } finally {
+            ServerLinks.configured = before
+        }
     }
 
     @Test fun `terminus actions pass through`() {

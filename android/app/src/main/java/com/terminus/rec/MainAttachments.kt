@@ -261,6 +261,7 @@ internal fun MainActivity.loadAttachmentThumbnail(url: String): android.graphics
                 if (isServerUrl(url)) {
                     val token = prefs.token()
                     if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+                    tagged()
                 }
             }
             if (connection!!.responseCode !in 200..299) return null
@@ -319,6 +320,7 @@ internal fun MainActivity.shareAttachment(name: String, url: String) {
                         if (isServerUrl(url)) {
                             val token = prefs.token()
                             if (token.isNotBlank()) setRequestProperty("Authorization", "Bearer $token")
+                            tagged()
                         }
                     }
                     downloadConnection = conn

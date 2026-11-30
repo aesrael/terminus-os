@@ -2,10 +2,12 @@
 import type { InboxEntry } from "../lib/api.ts";
 import { deliveryRow, PAGE_ROWS } from "../lib/page.ts";
 import { PhoneThread } from "./PhoneThread.tsx";
+import { threadName } from "./list/rules.ts";
 
 export function InboxThread({ thread, entries }: { thread: string; entries: InboxEntry[] }) {
   const messages = entries.flatMap((e) => deliveryRow(e) ?? []).slice(-PAGE_ROWS);
-  const title = thread === "alerts" ? "Alerts" : entries.at(-1)?.job || thread;
+  const last = entries.at(-1);
+  const title = thread === "alerts" ? "Alerts" : last ? threadName(last.job, entries.map((e) => e.title).reverse()) : thread;
   return (
     <section class="thread">
       <header class="thread-head">

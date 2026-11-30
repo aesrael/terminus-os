@@ -51,7 +51,7 @@ object LinkToken {
                 val fp = fingerprint(base, master)
                 val left = sp.getLong("exp", 0L) - System.currentTimeMillis()
                 if (sp.getString("fp", "") == fp && left > MIN_LEFT_MS) return@Thread
-                val req = Request.Builder().url("$base/api/link-token")
+                val req = Request.Builder().url("$base/api/link-token").tagged()
                     .header("Authorization", "Bearer $master")
                     .post(ByteArray(0).toRequestBody(null)).build()
                 client.newCall(req).execute().use { res ->

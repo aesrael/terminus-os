@@ -1,5 +1,6 @@
 import type { Done, HistoryRow } from "./turns.ts";
 import type { Gallery } from "./recordings.ts";
+import { labelled, type ActiveSession } from "./client.ts";
 
 export interface Backend {
   id: string; label: string; shortLabel?: string; available: boolean; authenticated: boolean;
@@ -38,7 +39,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, {
     method: body === undefined ? "GET" : "POST",
     credentials: "same-origin",
-    headers: body === undefined ? {} : { "Content-Type": "application/json" },
+    headers: labelled(body === undefined ? {} : { "Content-Type": "application/json" }),
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(body === undefined ? 30_000 : 120_000),
   });
@@ -56,8 +57,8 @@ const q = (o: Record<string, string>): string => new URLSearchParams(o).toString
 export const login = (token: string) => call<{ ok: boolean }>("/terminus-login", { token });
 export const logout = () => call<{ ok: boolean }>("/terminus-logout", {});
 export const backends = () => call<{ backends: Backend[]; defaultBackend: string }>("/api/backends");
-export interface Defaults { defaultBackend: string; defaultModels: Record<string, string>; systemPrompt: string; serverDefault: string; compactAt: number }
-export type DefaultsPatch = Partial<Pick<Defaults, "defaultBackend" | "defaultModels" | "systemPrompt" | "compactAt">>;
+export interface Defaults { defaultBackend: string; defaultModels: Record<string, string>; systemPrompt: string; serverDefault: string; compactAt: number; /** Days artifacts are kept; 0 = never deleted. Absent on an older server. */ artifactDays?: number; /** Who is on the server now. */ activeSessions?: ActiveSession[] }
+export type DefaultsPatch = Partial<Pick<Defaults, "defaultBackend" | "defaultModels" | "systemPrompt" | "compactAt" | "artifactDays">>;
 export const replyLocation = (fix: { id: string; lat: number; lng: number; accuracy: number; at: number }) => call<{ ok: boolean }>("/api/location/reply", fix);
 export const defaults = () => call<Defaults>("/api/defaults");
 export const saveDefaults = (patch: DefaultsPatch) => call<Omit<Defaults, "serverDefault"> & { validated?: boolean }>("/api/defaults", patch);
@@ -78,7 +79,7 @@ export const HISTORY_ROWS = 200;
  *  server says the copy named by `etag` is current. */
 export async function history(backend: string, sessionID: string, etag?: string, limit = HISTORY_ROWS): Promise<{ rows: HistoryRow[] | null; etag?: string; more?: boolean }> {
   const res = await fetch(`/api/history?${q({ backend, sessionID, view: "thread", ...(limit > HISTORY_ROWS ? { limit: String(limit) } : {}) })}`, {
-    credentials: "same-origin", headers: etag ? { "If-None-Match": etag } : {}, signal: AbortSignal.timeout(30_000),
+    credentials: "same-origin", headers: labelled(etag ? { "If-None-Match": etag } : {}), signal: AbortSignal.timeout(30_000),
   });
   if (res.status === 304) return { rows: null, etag };
   const data = (await res.json().catch(() => ({}))) as { messages?: HistoryRow[]; more?: boolean; error?: unknown; message?: unknown };
@@ -115,7 +116,7 @@ export const goalControl = (chatId: string, action: "pause" | "resume" | "remove
 /** Dictation on the host (server listen.ts): 16 kHz mono PCM up, the text heard since the last post back. */
 export async function listen(id: string, pcm: Blob, stop = false): Promise<ListenEvent[]> {
   const res = await fetch(`/api/listen${stop ? "/stop" : ""}?${q({ id })}`, {
-    method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/octet-stream" }, body: pcm, signal: AbortSignal.timeout(30_000),
+    method: "POST", credentials: "same-origin", headers: labelled({ "Content-Type": "application/octet-stream" }), body: pcm, signal: AbortSignal.timeout(30_000),
   });
   const data = (await res.json().catch(() => ({}))) as { events?: ListenEvent[]; error?: string };
   if (!res.ok) throw new ApiError(res.status, data.error || `HTTP ${res.status}`);

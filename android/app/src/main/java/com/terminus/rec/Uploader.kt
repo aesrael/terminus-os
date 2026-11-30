@@ -44,7 +44,7 @@ internal object UploadHttp {
                 ?.build() ?: return UploadResult.RETRY
             // Streamed from disk: no whole-file copy in memory.
             val body = f.asRequestBody(mime.toMediaType())
-            val b = Request.Builder().url(url).post(body).header("X-Upload-Id", uploadId(f))
+            val b = Request.Builder().url(url).tagged().post(body).header("X-Upload-Id", uploadId(f))
             if (token.isNotBlank()) b.header("Authorization", "Bearer $token")
             client.newCall(b.build()).execute().use { classify(it.code) }
         } catch (_: IOException) {

@@ -38,9 +38,6 @@ internal fun MainActivity.targetChatFor(job: String, chat: String = ""): String 
     return if (job == "alerts" || job == "system") "alerts" else "schedule:$job"
 }
 
-internal fun MainActivity.targetTitleFor(job: String): String =
-    if (job == "alerts" || job == "system") "Alerts" else job
-
 internal fun MainActivity.fmtTime(at: Long): String = try {
     java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.US).format(java.util.Date(at))
 } catch (_: Exception) { "" }
@@ -74,7 +71,7 @@ internal fun MainActivity.syncInbox(minGapMs: Long = 0L) {
                     } else if (e.kind == "reply") {
                         ChatNotify.notifyTurn(this, e.body, cid, chat?.title.orEmpty())
                     } else {
-                        ChatNotify.notifyInbox(this, e.job, RichCard.notificationText(e.card, e.body) ?: inboxPreview(e.body.ifBlank { e.title }), cid)
+                        ChatNotify.notifyInbox(this, threadName(e.job, e.title), RichCard.notificationText(e.card, e.body) ?: inboxPreview(e.body.ifBlank { e.title }), cid)
                     }
                 }
             }
@@ -162,7 +159,7 @@ internal fun MainActivity.showInbox() {
                     is ActivityEntry.Event -> {
                         val e = events.getOrNull(r.index) ?: return@showActivitySheet
                         val cid = inboxTarget(e.job, e.chat, e.kind) { chatStore.get(it) != null }
-                        chatStore.ensure(cid, targetTitleFor(e.job))
+                        chatStore.ensure(cid, threadName(e.job, e.title))
                         showChat()
                         openThread(cid)
                     }

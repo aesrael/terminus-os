@@ -2,8 +2,9 @@
  *  each with a one-line summary. Phone-only settings (voice send word, sounds, hotkeys) are left out. */
 import { useEffect, useState } from "preact/hooks";
 import * as api from "../lib/api.ts";
+import { activeLine } from "../lib/client.ts";
 import { notifying, quietHours, setQuietHours, turnOff, turnOn, wants, type Alert, type Quiet } from "../lib/alerts.ts";
-import { compactChoices, compactLabel, defaultsPatch } from "../lib/settings.ts";
+import { compactChoices, compactLabel, defaultsPatch, keepChoices, keepLabel, keepsLess } from "../lib/settings.ts";
 import { setThemePref, themePref, type ThemePref } from "../lib/theme.ts";
 import { Sheet } from "./Sheet.tsx";
 
@@ -89,6 +90,25 @@ export function Settings({ backends, onSaved, onLogout, onClose }: {
     }
   };
 
+  // Applies at once too; a shorter period asks first, since what it deletes is gone.
+  const keep = async (days: number) => {
+    const was = saved!.artifactDays!;
+    setSaved((d) => d && { ...d, artifactDays: days });
+    try {
+      await api.saveDefaults({ artifactDays: days });
+      setNote({ text: "Saved ✓" });
+    } catch (e) {
+      setSaved((d) => d && { ...d, artifactDays: was });
+      setNote({ text: (e as Error).message, bad: true });
+    }
+  };
+  const pickKeep = (box: HTMLSelectElement) => {
+    const was = saved!.artifactDays!;
+    const days = Number(box.value);
+    if (keepsLess(was, days) && !window.confirm(`Delete files older than ${days} days? They can't be recovered.`)) { box.value = String(was); return; }
+    void keep(days);
+  };
+
   const test = () => {
     setLink("Testing…");
     api.backends().then(() => setLink("Connected ✓"), (e: Error) => setLink(`Can't connect: ${e.message}`));
@@ -149,6 +169,18 @@ export function Settings({ backends, onSaved, onLogout, onClose }: {
             {refused && <p class="error" role="alert">{refused}</p>}
           </div>
         </details>
+        {saved?.artifactDays !== undefined && (
+          <details>
+            <summary><span aria-hidden="true">🗂</span><b>Files</b><small>{saved.artifactDays ? `Kept ${keepLabel(saved.artifactDays)}` : "Never deleted"}</small></summary>
+            <div>
+              <label class="set-row"><span>Delete artifacts after<small>Gallery files, recordings and chat attachments, on every device</small></span>
+                <select value={String(saved.artifactDays)} onChange={(e) => pickKeep(e.currentTarget)}>
+                  {keepChoices(saved.artifactDays).map((n) => <option key={n} value={String(n)}>{keepLabel(n)}</option>)}
+                </select>
+              </label>
+            </div>
+          </details>
+        )}
         <details>
           <summary><span aria-hidden="true">🎨</span><b>Appearance</b><small>{cap(theme)}</small></summary>
           <div class="effort" role="group" aria-label="Theme">
@@ -158,6 +190,7 @@ export function Settings({ backends, onSaved, onLogout, onClose }: {
         <details>
           <summary><span aria-hidden="true">🔌</span><b>Connection</b><small>{location.host}</small></summary>
           <div>
+            {!!saved?.activeSessions?.length && <p class="muted">Active now: {activeLine(saved.activeSessions)}</p>}
             <button type="button" class="set-action" onClick={test}>Test connection</button>
             {link && <p class="muted" role="status">{link}</p>}
             <button type="button" class="set-action danger" onClick={() => { onClose(); onLogout(); }}>Log out</button>

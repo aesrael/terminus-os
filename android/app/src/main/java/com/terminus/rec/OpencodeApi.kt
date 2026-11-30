@@ -139,6 +139,11 @@ internal fun parseBackends(body: String): BackendCatalog {
     return BackendCatalog(backends, o.optString("defaultBackend", "opencode").ifBlank { "opencode" })
 }
 
+private fun parseSessions(o: JSONObject): List<ClientTag.Session> {
+    val a = o.optJSONArray("activeSessions") ?: return emptyList()
+    return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { ClientTag.Session(it.optString("type", ""), it.optString("name", "")) }
+}
+
 internal fun parseDefaults(body: String): OpencodeApi.ChatDefaults {
     val o = try { JSONObject(body) } catch (_: Exception) { return OpencodeApi.ChatDefaults("", "", "") }
     val models = mutableMapOf<String, String>()
@@ -152,7 +157,7 @@ internal fun parseDefaults(body: String): OpencodeApi.ChatDefaults {
     }
     val backend = o.optString("defaultBackend", "").ifBlank { "opencode" }
     val model = o.optString("defaultModel", models[backend] ?: "")
-    return OpencodeApi.ChatDefaults(model, o.optString("systemPrompt", ""), o.optString("serverDefault", ""), backend, models, o.optInt("compactAt", 0))
+    return OpencodeApi.ChatDefaults(model, o.optString("systemPrompt", ""), o.optString("serverDefault", ""), backend, models, o.optInt("compactAt", 0), o.optInt("artifactDays", -1), parseSessions(o))
 }
 
 object OpencodeApi {
@@ -235,7 +240,7 @@ object OpencodeApi {
         return try {
             exec(primaryBase) { base ->
                 // ?v= lets the server log which APK build is talking.
-                Request.Builder().url("$base/health?backend=${java.net.URLEncoder.encode(backend, "UTF-8")}&v=${BuildConfig.VERSION_CODE}").get().build()
+                Request.Builder().url("$base/health?backend=${java.net.URLEncoder.encode(backend, "UTF-8")}&v=${BuildConfig.VERSION_CODE}").tagged().get().build()
             }.use { res ->
                 if (!res.isSuccessful) return false
                 // Green only when the backend is reachable too — a live
@@ -248,7 +253,7 @@ object OpencodeApi {
     }
 
     private fun authed(url: String, token: String): Request.Builder {
-        val b = Request.Builder().url(url)
+        val b = Request.Builder().url(url).tagged()
         if (token.isNotBlank()) b.header("Authorization", "Bearer $token")
         return b
     }
@@ -972,6 +977,10 @@ object OpencodeApi {
         val defaultModels: Map<String, String> = emptyMap(),
         /** Auto-compact ceiling in tokens; 0 = each backend's own default. */
         val compactAt: Int = 0,
+        /** Days artifacts are kept; 0 = never deleted, -1 = the server didn't say. */
+        val artifactDays: Int = -1,
+        /** Who is on the server now, this phone included. */
+        val activeSessions: List<ClientTag.Session> = emptyList(),
     )
 
     /** Device chat defaults persisted on the server. Throws on failure. */
@@ -1027,9 +1036,11 @@ object OpencodeApi {
         defaultBackend: String? = null,
         defaultModels: Map<String, String>? = null,
         compactAt: Int? = null,
+        artifactDays: Int? = null,
     ): ChatDefaults {
         val payload = JSONObject()
         if (compactAt != null) payload.put("compactAt", compactAt)
+        if (artifactDays != null) payload.put("artifactDays", artifactDays)
         if (defaultModel != null) payload.put("defaultModel", defaultModel)
         if (systemPrompt != null) payload.put("systemPrompt", systemPrompt)
         if (defaultBackend != null) payload.put("defaultBackend", defaultBackend)

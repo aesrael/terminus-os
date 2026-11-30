@@ -17,7 +17,8 @@ internal fun landInboxEntry(store: ChatStore, e: OpencodeApi.InboxItem, now: Lon
     val exists = store.get(cid)?.messages?.any { it.role == role && it.text == text && it.ts == e.at } ?: false
     if (exists) return null
     // Create the thread only when fresh content lands: ensuring up front resurrects deleted threads as empty shells.
-    store.ensure(cid, if (cid == "alerts") "Alerts" else e.job)
+    val thread = store.ensure(cid, if (cid == "alerts") "Alerts" else threadName(e.job, e.title))
+    if (cid == "schedule:${e.job}" && thread.title == e.job) store.rename(cid, threadName(e.job, e.title))
     // kind "reply": the chat's own agent wrote this on its own (a background job's result woke it). A message
     // id marks it as the agent's own words, so it isn't sent back to the agent as an outside delivery.
     val mid = if (e.kind == "reply") "reply-${e.at}" else ""
@@ -83,7 +84,7 @@ class InboxWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx,
                 } else if (e.kind == "reply") {
                     ChatNotify.notifyTurn(ctx, e.body, cid, chat?.title.orEmpty())
                 } else {
-                    ChatNotify.notifyInbox(ctx, e.job, RichCard.notificationText(e.card, e.body) ?: inboxPreview(e.body.ifBlank { e.title }), cid)
+                    ChatNotify.notifyInbox(ctx, threadName(e.job, e.title), RichCard.notificationText(e.card, e.body) ?: inboxPreview(e.body.ifBlank { e.title }), cid)
                 }
             }
             prefs.setLastInboxSync(maxAt)

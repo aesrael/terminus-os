@@ -91,6 +91,10 @@ class Prefs(ctx: Context) {
     fun quietEnd(): Int = sp.getInt("quietEnd", 0)
     fun setQuiet(startH: Int, endH: Int) =
         sp.edit().putInt("quietStart", startH.coerceIn(0, 23)).putInt("quietEnd", endH.coerceIn(0, 23)).apply()
+    /** Where the "Agent browsing" pill was dragged to, in dp from the right and bottom edges; null until moved. */
+    fun pillSpot(): Pair<Float, Float>? =
+        if (sp.contains("pillRight")) sp.getFloat("pillRight", 0f) to sp.getFloat("pillBottom", 0f) else null
+    fun setPillSpot(right: Float, bottom: Float) = sp.edit().putFloat("pillRight", right).putFloat("pillBottom", bottom).apply()
     /** Inbox backstop cursor: newest delivery `at` already merged locally. */
     fun lastInboxSync(): Long = sp.getLong("lastInboxSync", 0L)
     fun setLastInboxSync(v: Long) = sp.edit().putLong("lastInboxSync", v).apply()

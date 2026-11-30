@@ -87,7 +87,8 @@ internal fun MainActivity.setupWeb(w: WebView) {
                 return true
             }
             val base = prefs.serverUrl().trimEnd('/')
-            if (u.startsWith(base) && !u.contains("mobile=1")) {
+            // The prefix alone would also match a longer host name that starts with ours.
+            if (u.startsWith(base) && isServerUrl(u) && !u.contains("mobile=1")) {
                 val sep = if (u.contains("?")) "&" else "?"
                 var target = "$u${sep}mobile=1"
                 val tok = prefs.token()   // in-app pages upload/delete with this: master token, never the GET-only link token

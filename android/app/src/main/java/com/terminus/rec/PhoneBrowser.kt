@@ -123,6 +123,7 @@ class PhoneBrowser(private val act: AppCompatActivity, private val prefs: Prefs)
     /** Called after cookies are wiped so the app can re-plant its own server login. */
     var onCookiesCleared: (() -> Unit)? = null
     private lateinit var pill: TextView
+    private var floating: FloatingPill? = null
     @Volatile private var ready = false
     /** The WebView and its session exist only while there is work: built on
      *  the first command (or when the person opens the browser), released when
@@ -187,6 +188,11 @@ class PhoneBrowser(private val act: AppCompatActivity, private val prefs: Prefs)
     private fun dp(v: Int) = (v * act.resources.displayMetrics.density).toInt()
 
     // ---- Build ------------------------------------------------------------
+
+    /** The message box and what stacks above it, which the pill starts clear of. */
+    private fun composerViews(): List<View> = listOf(
+        R.id.chatRecStatus, R.id.slashList, R.id.voicePreview, R.id.attachPreview, R.id.quoteBar, R.id.composerRow,
+    ).mapNotNull { act.findViewById<View>(it) }
 
     /** Build views once; call from onCreate after setContentView. */
     fun attach() {
@@ -298,9 +304,8 @@ class PhoneBrowser(private val act: AppCompatActivity, private val prefs: Prefs)
             visibility = View.GONE
             setOnClickListener { open() }
         }
-        root.addView(pill, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
-            setMargins(0, 0, dp(14), dp(84))
-        })
+        root.addView(pill, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END))
+        floating = FloatingPill(pill, root, prefs, composerViews())
 
         ready = true
         paint()
@@ -1012,6 +1017,7 @@ class PhoneBrowser(private val act: AppCompatActivity, private val prefs: Prefs)
             try { tab.close() } catch (_: Exception) {}
             try { web.destroy() } catch (_: Exception) {}
         }
+        floating?.detach()
         try { act.findViewById<ViewGroup>(android.R.id.content).apply { removeView(host); removeView(pill) } } catch (_: Exception) {}
     }
 
@@ -1028,7 +1034,7 @@ class PhoneBrowser(private val act: AppCompatActivity, private val prefs: Prefs)
                     Thread.sleep(5000); continue
                 }
                 if (linkProblem != null) { linkProblem = null; paint() }
-                val req = Request.Builder().url("$base/api/pb/stream?v=${BuildConfig.VERSION_CODE}")
+                val req = Request.Builder().url("$base/api/pb/stream?v=${BuildConfig.VERSION_CODE}").tagged()
                     .header("Accept", "text/event-stream")
                     .apply { if (tok.isNotBlank()) header("Authorization", "Bearer $tok") }
                     .get().build()
@@ -1149,7 +1155,7 @@ class PhoneBrowser(private val act: AppCompatActivity, private val prefs: Prefs)
                 val tok = prefs.token()
                 val body = JSONObject().put("id", id).put("reply", reply).toString()
                     .toRequestBody("application/json".toMediaType())
-                val req = Request.Builder().url("$base/api/pb/reply").post(body)
+                val req = Request.Builder().url("$base/api/pb/reply").tagged().post(body)
                     .apply { if (tok.isNotBlank()) header("Authorization", "Bearer $tok") }.build()
                 http.newCall(req).execute().use { }
             } catch (_: Exception) { /* server times the command out; the agent gets phone_timeout */ }

@@ -1,6 +1,7 @@
 /** Notifications and location sharing: this browser's end of the live link the phone also uses (/api/wake).
  *  Both are opt-in per browser and work while the app is open in a tab. Rules tested in test/alerts.test.ts. */
 import { replyLocation } from "./api.ts";
+import { labelledUrl } from "./client.ts";
 
 export type Alert = "notify" | "locate";
 const key = (a: Alert) => `terminus.web.${a}`;
@@ -88,7 +89,7 @@ export function listenForAlerts(on: { reply: (e: ReplyDone) => void; inbox: (e: 
     if (next === url) return;
     link?.close();
     url = next;
-    link = next ? new EventSource(next) : null;
+    link = next ? new EventSource(labelledUrl(next)) : null;
     const heard = <T>(name: string, fn: (data: T) => void) => link?.addEventListener(name, (e) => {
       try { fn(JSON.parse((e as MessageEvent<string>).data) as T); } catch { /* a malformed event is dropped */ }
     });

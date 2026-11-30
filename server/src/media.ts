@@ -23,6 +23,7 @@ import { homedir, freemem, totalmem, loadavg, uptime as hostUptime, cpus } from 
 import { bearerMatches, uploadKeyMatches } from "./auth.js";
 import { handleSysmon, startSysmon } from "./sysmon.js";
 import { repoRoot } from "./paths.js";
+import { retentionDays } from "./retention.js";
 import { AGENTBOOK_DIR } from "./agentbook.js";
 import { markdownHtml, plainMd } from "./md-lite.js";
 
@@ -55,10 +56,13 @@ export function profileMarkdownHtml(markdown: string): string {
   return markdownHtml(markdown);
 }
 
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const spelled = (slug: string) => slug.charAt(0).toUpperCase() + slug.slice(1).replace(/-/g, " ");
+
 export function notesHtml(all = false): string {
   const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   const nbDir = join(repoRoot(), "notebook");
-  type Entry = { date: string; time: string; title: string; snippet: string; full: string; expandable: boolean; hint: string; nexts: string[]; dues: Due[]; facts: string };
+  type Entry = { date: string; time: string; key: string; title: string; snippet: string; full: string; expandable: boolean; hint: string; nexts: string[]; dues: Due[]; facts: string };
   type Due = { date: string; label: string };
   type Week = { file: string; label: string; days: { label: string; entries: Entry[] }[]; count: number };
   const weeks: Week[] = [];
@@ -86,18 +90,19 @@ export function notesHtml(all = false): string {
           .replace(/\[hint\]/g, "")
           .replace(/\s+/g, " ").trim();
         const lines2 = body.map(clean).filter(Boolean).map((l) => l.replace(/^>+\s*/, "").replace(/^•\s*/, "- "));
-        const fromFirstLine = !rest;
-        if (fromFirstLine && lines2.length > 1) lines2.shift();
-        // Topic/session role swap: a `Topic: x` line promotes to the header,
-        // and the ## session slug drops into the body where the topic text
-        // sat (stripped from body to avoid duplication, mirroring the
-        // title-repeat strip below). No Topic line: unchanged behavior.
-        let rawTitle = clean(rest || lines2[0] || "untitled").replace(/^#+\s*/, "").replace(/^[-*•>]+\s*/, "");
+        const heading = rest || lines2[0] || "untitled";
+        // A heading taken from the first line leaves the body.
+        if (!rest && lines2.length > 1) lines2.shift();
+        // A `Topic:` line is either the key add.py merges updates by (a slug, never shown) or, in older
+        // entries, the heading itself: then it is promoted and the ## session slug drops into the body.
+        let key = "";
+        let rawTitle = clean(heading).replace(/^#+\s*/, "").replace(/^[-*•>]+\s*/, "");
         const topicIdx = lines2.findIndex((l) => /^[-*]?\s*topic\s*:/i.test(l));
         if (topicIdx >= 0) {
           const topic = lines2[topicIdx].replace(/^[-*]?\s*topic\s*:\s*/i, "").trim().slice(0, 120);
           lines2.splice(topicIdx, 1);
-          if (topic) {
+          if (SLUG.test(topic)) key = topic;
+          else if (topic) {
             // Unless the title already came from that same Topic line
             // (no ## rest), demote the session slug into the body.
             const titleWasTopic = !rest;
@@ -105,7 +110,8 @@ export function notesHtml(all = false): string {
             rawTitle = topic;
           }
         }
-        const title = rawTitle.slice(0, 120);
+        // A heading that is only a slug is spelled out.
+        const title = (SLUG.test(rawTitle) && rawTitle.includes("-") ? spelled(rawTitle) : rawTitle).slice(0, 120);
         // Structured lines: `Next:` and `Due: YYYY-MM-DD · label` are shown as
         // their own UI (next line, due pill), not as plain facts.
         const nexts: string[] = [];
@@ -141,7 +147,7 @@ export function notesHtml(all = false): string {
         // "Why it matters" is meta, not body: it becomes the hint tag when
         // no [hint] line claims it, otherwise it stays out of the bullets.
         const hint = (clean(hintRaw) || whys[0] || "").slice(0, 90);
-        (byDay[date] ||= []).push({ date, time: time || "", title, snippet, full, expandable, hint, nexts, dues, facts: full });
+        (byDay[date] ||= []).push({ date, time: time || "", key: key || title.toLowerCase(), title, snippet, full, expandable, hint, nexts, dues, facts: full });
       }
       const dayKeys = Object.keys(byDay).sort().reverse();
       if (!dayKeys.length) continue;
@@ -191,7 +197,7 @@ export function notesHtml(all = false): string {
   type Topic = { key: string; title: string; entries: Entry[]; dues: Due[] };
   const topicMap = new Map<string, Topic>();
   for (const w of weeks) for (const d of w.days) for (const e of d.entries) {
-    const k = e.title.toLowerCase();
+    const k = e.key;
     let t = topicMap.get(k);
     if (!t) { t = { key: k, title: e.title, entries: [], dues: [] }; topicMap.set(k, t); }
     t.entries.push(e);
@@ -200,13 +206,14 @@ export function notesHtml(all = false): string {
   const topics = [...topicMap.values()];
   for (const t of topics) {
     t.entries.sort((a, b) => stamp(b).localeCompare(stamp(a)));
+    t.title = t.entries[0].title;
     // Notebook deadlines expire after their date; past bookings are history, not overdue tasks.
     t.dues = (t.entries.find((e) => e.dues.length)?.dues || []).filter((x) => dueInfo(x.date).days >= 0);
   }
   topics.sort((a, b) => stamp(b.entries[0]).localeCompare(stamp(a.entries[0])));
   const dueRows = topics.flatMap((t) => t.dues.map((d) => ({ t, d, i: dueInfo(d.date) }))).sort((a, b) => a.i.days - b.i.days);
   const soon = dueRows.filter((r) => r.i.days <= 14).slice(0, 4);
-  const searchOf = (e: Entry) => esc((e.title + " " + e.full + " " + e.hint + " " + e.nexts.join(" ") + " " + e.dues.map((d) => d.label).join(" ")).toLowerCase());
+  const searchOf = (e: Entry) => esc((e.title + " " + e.key + " " + e.full + " " + e.hint + " " + e.nexts.join(" ") + " " + e.dues.map((d) => d.label).join(" ")).toLowerCase());
   const nextOf = (e: Entry) => e.nexts[0] || "";
   const rowHtml = (opts: { search: string; title: string; meta?: string; next: string; pills?: string; body: string }) => {
     const head = `<div class="rh"><span class="rt">${esc(opts.title)}</span>${opts.meta ? `<span class="rm">${esc(opts.meta)}</span>` : ""}${opts.pills || ""}</div>` +
@@ -221,7 +228,7 @@ export function notesHtml(all = false): string {
     // show it only when it adds something the body doesn't already say.
     const flatBody = plainMd(e.full).replace(/\s+/g, " ").toLowerCase();
     const hintNew = e.hint && !flatBody.includes(e.hint.toLowerCase().replace(/\s+/g, " "));
-    return `<div class="entry" data-search="${esc((e.title + " " + e.full + " " + e.hint + " " + e.nexts.join(" ") + " " + e.dues.map((d) => d.date + " " + d.label).join(" ")).toLowerCase())}" data-hint="${esc(e.hint)}">` +
+    return `<div class="entry" data-search="${esc((e.title + " " + e.key + " " + e.full + " " + e.hint + " " + e.nexts.join(" ") + " " + e.dues.map((d) => d.date + " " + d.label).join(" ")).toLowerCase())}" data-hint="${esc(e.hint)}">` +
     `<div class="etime">${esc(e.time)}</div><div class="ebody"><div class="t">${esc(e.title)}</div>` +
     (hintNew ? `<div><span class="htag">${esc(e.hint)}</span></div>` : "") +
     (e.expandable
@@ -729,8 +736,6 @@ export async function saveShot(buf: Buffer, baseUrl: string): Promise<string> {
   return url;
 }
 
-export const RETENTION_DAYS = Number(process.env.MEDIA_RETENTION_DAYS || 7);
-
 /** Persistent app dirs — never pruned, live outside day-folder retention. */
 const KEEP_DIRS = new Set([
   "notebook-data",
@@ -753,7 +758,9 @@ export function apksToPrune(files: Array<{ path: string; mtimeMs: number }>, kee
  *  Persistent named dirs stay exempt; build and media exports expire with the gallery. */
 export async function pruneOld() {
   const { readdir, lstat, stat, unlink, rmdir } = await import("node:fs/promises");
-  const cutoff = Date.now() - RETENTION_DAYS * 86400000;
+  const days = retentionDays();
+  // 0 = never: no file is older than the epoch.
+  const cutoff = days > 0 ? Date.now() - days * 86400000 : 0;
   const pruneDir = async (dir: string): Promise<void> => {
     const inner = await readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const entry of inner) {
@@ -884,7 +891,7 @@ async function handleList(_req: IncomingMessage, res: ServerResponse, { json, ba
     mediaUrl: `${baseUrl}/terminus/`,
     files: flat.map((x) => x.url),
     folders,
-    retentionDays: RETENTION_DAYS,
+    retentionDays: retentionDays(),
   });
 }
 

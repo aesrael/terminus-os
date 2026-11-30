@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compactChoices, compactLabel, defaultsPatch } from "../src/lib/settings.ts";
+import { compactChoices, compactLabel, defaultsPatch, keepChoices, keepLabel, keepsLess } from "../src/lib/settings.ts";
 import { resolveDark } from "../src/lib/theme.ts";
 
 const saved = { defaultBackend: "claude", defaultModels: { claude: "opus", codex: "" }, systemPrompt: "be brief", serverDefault: "", compactAt: 0 };
@@ -30,4 +30,14 @@ test("theme follows the system unless pinned", () => {
   assert.equal(resolveDark("system", false), false);
   assert.equal(resolveDark("light", true), false);
   assert.equal(resolveDark("dark", false), true);
+});
+
+test("retention choices, labels and what counts as keeping less", () => {
+  assert.deepEqual(keepChoices(30).map(keepLabel), ["3 days", "7 days", "30 days", "90 days", "Never"]);
+  assert.deepEqual(keepChoices(14), [3, 7, 14, 30, 90, 0]);
+  assert.equal(keepsLess(30, 7), true);
+  assert.equal(keepsLess(0, 90), true);
+  assert.equal(keepsLess(7, 30), false);
+  assert.equal(keepsLess(90, 0), false);
+  assert.equal(keepsLess(0, 0), false);
 });

@@ -173,6 +173,32 @@ internal fun scrollPlan(scroll: Boolean, reloading: Boolean, lastScroll: Boolean
 
 // ---- Moved here (pure, shared): inbox routing and push preview ----
 
+private val NOT_SLUG = Regex("[^a-z0-9]+")
+
+/** The slug a delivery is filed under (schedule.py slugify). */
+internal fun jobSlug(title: String): String =
+    title.lowercase(java.util.Locale.US).replace(NOT_SLUG, "-").trim('-').take(60)
+
+/** A schedule thread's name: the delivery title its id was made from, else the id spelled out
+ *  (web rules.ts threadName). */
+internal fun threadName(job: String, title: String = ""): String {
+    if (job == "alerts" || job == "system") return "Alerts"
+    // A title that is only the id again doesn't count.
+    if (title.isNotBlank() && title.trim() != job && jobSlug(title) == job) return title.trim()
+    val words = job.replace(Regex("[-_]+"), " ").trim()
+    return if (words.isEmpty()) job else words.replaceFirstChar { it.uppercase() }
+}
+
+/** The new name for a schedule thread still called by its slug, or null to leave it. Each delivery's row
+ *  opens with its title, so the newest one that matches gives the name back. */
+internal fun readableThreadName(id: String, title: String, rows: List<ChatMessage>): String? {
+    if (!id.startsWith("schedule:")) return null
+    val job = id.removePrefix("schedule:")
+    if (title != job) return null
+    val own = rows.asReversed().asSequence().map { it.text.substringBefore('\n') }.firstOrNull { it.trim() != job && jobSlug(it) == job }
+    return threadName(job, own.orEmpty()).take(60).takeIf { it != title }
+}
+
 /** Job → thread, shared by the app and the background worker. A valid
  *  `chat` override wins: targeted delivery lands in that exact thread. */
 internal fun inboxThreadFor(job: String, chat: String = ""): String {

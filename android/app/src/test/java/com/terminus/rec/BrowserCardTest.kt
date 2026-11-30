@@ -32,6 +32,10 @@ class BrowserCardTest {
 /** The GET-only link token must never reach pages that upload or delete. */
 class LinkTokenScopeTest {
     private val link = "l1.abc.sig"
+    private val before = ServerLinks.configured
+
+    @org.junit.Before fun configure() { ServerLinks.configured = { "http://h:9009" } }
+    @org.junit.After fun restore() { ServerLinks.configured = before }
 
     @Test fun `link token goes on plain media files`() {
         assertTrue(ChatMarkdown.withToken("http://h:9009/terminus/2026-10-24/a.png", link).contains("token=$link"))

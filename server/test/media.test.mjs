@@ -96,3 +96,28 @@ describe("isRepoPath (read-only repo browser)", () => {
     assert.equal(isRepoPath("server/src/auth.ts", tracked), false);
   });
 });
+
+it("a notes entry is headed by its title, and its topic key only groups updates", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const root = mkdtempSync(join(tmpdir(), "nb-"));
+  const was = process.env.TERMINUS_DIR;
+  try {
+    mkdirSync(join(root, "notebook"));
+    writeFileSync(join(root, "notebook", "2026-W10.md"), [
+      "## Mon 2026-03-02 09:00", "Garden shed plan", "Session: unknown", "Topic: garden-shed", "- Felt roof chosen", "",
+      "## Tue 2026-03-03 09:00", "Garden shed paint", "Session: unknown", "Topic: garden-shed", "- Sage green", "",
+      "## Wed 2026-03-04 09:00", "spare-key-location", "- In the blue tin", "",
+    ].join("\n"));
+    process.env.TERMINUS_DIR = root;
+    const html = notesHtml();
+    assert.match(html, />Garden shed paint</);
+    assert.doesNotMatch(html, />garden-shed</);
+    assert.match(html, />Spare key location</);
+    assert.match(html, /2 notes/);
+  } finally {
+    if (was === undefined) delete process.env.TERMINUS_DIR; else process.env.TERMINUS_DIR = was;
+    rmSync(root, { recursive: true, force: true });
+  }
+});

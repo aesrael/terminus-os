@@ -1041,21 +1041,21 @@ object ChatMarkdown {
             l.endsWith(".gif") || l.endsWith(".webp") || l.endsWith(".avif")
     }
 
-    /** True for server-local paths (gallery/files/ops/notes/echo). */
+    /** True for the server's page paths (gallery/files/ops/notes/echo). A path says nothing about the host. */
     fun serverLocalPath(url: String): Boolean {
         val path = try { java.net.URI(url).path ?: "" } catch (_: Exception) { "" }
         return path.startsWith("/terminus/") || path == "/terminus" ||
             path.startsWith("/ops") || path.startsWith("/notes") || path.startsWith("/echo")
     }
 
-    /** Append ?token= to server-local http(s) URLs only — external links
-     *  never carry the token. No-op when already present or token blank.
+    /** Append ?token= to this server's own pages and files only ([ServerLinks]); a link to another site never
+     *  carries the token. No-op when already present or token blank.
      *  The app WebView holds no login cookie, so images need the token;
      *  gallery web uses the cookie and ignores this. */
     fun withToken(url: String, token: String): String {
         if (token.isBlank()) return url
         if (!url.startsWith("http://") && !url.startsWith("https://")) return url
-        if (!serverLocalPath(url)) return url
+        if (!serverLocalPath(url) || !ServerLinks.isOwn(url)) return url
         if (url.contains("token=")) return url
         // The GET-only link token (l1.…) is only for plain files under /terminus/. Anything else (the
         // gallery page itself, /ops, /notes, /echo) uploads or deletes with its URL token, so it gets none

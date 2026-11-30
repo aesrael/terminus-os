@@ -51,7 +51,7 @@ Use plaintext `notebook/` only. The installed helper must resolve the Terminus r
 
 ## Attachments and scope
 
-- Store attachments in `artifacts/notebook-data/<topic-slug>/`, not the seven-day media folder or repo; cite the gallery-relative path. `notebook/` and `artifacts/` are local and gitignored.
+- Store attachments in `artifacts/notebook-data/<topic-slug>/`, not the pruned media folders or repo; cite the gallery-relative path. `notebook/` and `artifacts/` are local and gitignored.
 - Weeklies are life-only. Put build progress, benchmarks, and deploy logs in `notebook/build-log.md`. Skip anything unlikely to matter later.
 
 ## Read back

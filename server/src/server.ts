@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { bearerMatches, queryTokenOk } from "./auth.js";
 import { getDescriptor, parseBackendId } from "./backends/registry.js";
 import { closeBrowsers, startProfileReaper } from "./browser.js";
+import { clientOf, clientSessions } from "./clients.js";
 import { json, requireAuth, readJsonBody } from "./http.js";
 import { handleTile } from "./map-tiles.js";
 import { handleIcon } from "./site-icons.js";
@@ -253,7 +254,10 @@ const handler = async (req: IncomingMessage, res: ServerResponse) => {
     return res.end(JSON.stringify({ ok: true }));
   }
   if (!requireAuth(req, res)) return;
-  const ctx = { req, res, path: reqPath };
+  // Who is asking, parsed once; only requests that passed the gate count as a session.
+  const client = clientOf(req);
+  if (client) res.once("close", clientSessions.begin(client));
+  const ctx = { req, res, path: reqPath, client };
   if (await dispatch(apiRoutes, ctx)) return;
   if (await handleMedia(req, res, reqPath, { json, baseUrl: mediaBase() })) return;
   if (await dispatch(lateRoutes, ctx)) return;

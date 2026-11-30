@@ -274,6 +274,52 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Files: how long the server keeps them; shown once the server reports it -->
+        <LinearLayout
+            android:id="@+id/defFilesCard"
+            style="@style/SettingsCard"
+            android:visibility="gone">
+            <LinearLayout
+                android:id="@+id/defSectionFilesHeader"
+                style="@style/SettingsCardHeader"
+                android:contentDescription="Files settings, collapsed">
+                <TextView style="@style/SettingsSectionIcon" android:text="🗂"
+                    android:importantForAccessibility="no" />
+                <LinearLayout
+                    android:orientation="vertical"
+                    android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="wrap_content">
+                    <TextView android:tag="title" style="@style/SettingsCardTitle" android:text="Files" />
+                    <TextView android:id="@+id/defFilesSummary" style="@style/SettingsSectionSummary" />
+                </LinearLayout>
+                <TextView android:id="@+id/defSectionFilesArrow" style="@style/SettingsSectionArrow" android:text="⌄" />
+            </LinearLayout>
+            <LinearLayout
+                android:id="@+id/defSectionFilesBody"
+                android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:visibility="gone">
+                <View android:layout_width="match_parent" android:layout_height="1dp"
+                    android:background="@color/t_line" />
+                <LinearLayout android:id="@+id/defKeepRow" style="@style/SettingsCardRow">
+                    <LinearLayout
+                        android:orientation="vertical"
+                        android:layout_width="0dp" android:layout_weight="1"
+                        android:layout_height="wrap_content">
+                        <TextView style="@style/SettingsRowLabel" android:text="Delete artifacts after" />
+                        <TextView android:id="@+id/defKeepValue" style="@style/SettingsRowValue" android:text="30 days" />
+                    </LinearLayout>
+                    <TextView style="@style/SettingsRowArrow" android:text="›" />
+                </LinearLayout>
+                <TextView
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="14dp" android:layout_marginEnd="14dp"
+                    android:layout_marginBottom="10dp"
+                    android:text="Gallery files, recordings and chat attachments, on every device"
+                    android:textSize="@dimen/ts_caption" android:textColor="@color/t_muted" />
+            </LinearLayout>
+        </LinearLayout>
+
         <!-- Connection: where the app talks to, checked before it is saved -->
         <LinearLayout style="@style/SettingsCard">
             <LinearLayout
@@ -332,6 +378,12 @@
                         android:contentDescription="Show or hide the password"
                         android:clickable="true" android:focusable="true" />
                 </FrameLayout>
+                <TextView
+                    android:id="@+id/defActiveNow"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:paddingStart="14dp" android:paddingEnd="14dp"
+                    android:paddingTop="10dp" android:visibility="gone"
+                    android:textSize="@dimen/ts_caption" android:textColor="@color/t_muted" />
                 <LinearLayout
                     android:orientation="horizontal"
                     android:layout_width="match_parent" android:layout_height="wrap_content"

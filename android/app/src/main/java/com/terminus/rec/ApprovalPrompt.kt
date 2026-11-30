@@ -141,7 +141,7 @@ class ApprovalPrompt(private val act: AppCompatActivity, private val prefs: Pref
                 val tok = prefs.token()
                 val body = JSONObject().put("id", id).put("decision", decision).toString()
                     .toRequestBody("application/json".toMediaType())
-                val req = Request.Builder().url("$base/api/approvals/decide").post(body)
+                val req = Request.Builder().url("$base/api/approvals/decide").tagged().post(body)
                     .apply { if (tok.isNotBlank()) header("Authorization", "Bearer $tok") }.build()
                 http.newCall(req).execute().use { }
             } catch (_: Exception) { /* the server times the request out: a no */ }

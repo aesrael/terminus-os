@@ -125,7 +125,7 @@
 .set-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; }
 .set-row > span { display: grid; }
 .set-row small { color: var(--muted); font-size: 13px; }
-.set-row select { min-width: 0; max-width: 55%; min-height: 40px; border-radius: 10px; font-size: 16px; text-overflow: ellipsis; }
+.set-row select { min-width: 112px; max-width: 55%; min-height: 40px; border-radius: 10px; font-size: 16px; text-overflow: ellipsis; }
 .settings-body .set-prompt > summary { padding: 8px 0; }
 .set-prompt textarea { width: 100%; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: none; font-size: 16px; resize: vertical; }
 .settings-body .set-action { min-height: 44px; border-radius: 12px; }

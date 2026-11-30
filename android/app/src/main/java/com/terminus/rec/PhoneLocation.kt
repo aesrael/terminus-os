@@ -102,7 +102,7 @@ object PhoneLocation {
         val base = prefs.serverUrl().trimEnd('/')
         if (base.isBlank()) return
         try {
-            val req = Request.Builder().url("$base/api/location/reply")
+            val req = Request.Builder().url("$base/api/location/reply").tagged()
                 .header("Authorization", "Bearer " + prefs.token())
                 .post(body.toString().toRequestBody("application/json".toMediaType()))
                 .build()

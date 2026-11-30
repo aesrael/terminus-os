@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { InboxEntry } from "../src/lib/api.ts";
-import { ageOf, filedByChat, MAX_TOP, needsYouOf, parseCard, previewOf, rowCardKeys, targetOf, threadRows, titleOf, topCards, unwrapDelivered, type CardCandidate, type CardSpec } from "../src/ui/list/rules.ts";
+import { ageOf, filedByChat, MAX_TOP, needsYouOf, parseCard, previewOf, rowCardKeys, targetOf, threadName, threadRows, titleOf, topCards, unwrapDelivered, type CardCandidate, type CardSpec } from "../src/ui/list/rules.ts";
 import { baselineOf, markSeen, seenAt } from "../src/ui/list/seen.ts";
 
 const NOW = 1_800_000_000_000;
@@ -138,4 +138,13 @@ test("the first load stores a baseline: older items are read, later ones are unr
   assert.equal(seenAt(store, "chat-a", base), NOW + 5);
   markSeen(store, "chat-a", NOW + 4);
   assert.equal(seenAt(store, "chat-a", base), NOW + 4, "marking unread lowers the seen mark");
+});
+
+test("a schedule thread goes by its readable title, never the slug", () => {
+  assert.equal(threadName("weekly-plant-check", ["Weekly plant check"]), "Weekly plant check");
+  assert.equal(threadName("r-d-review-due", ["Something else", "R&D review due"]), "R&D review due");
+  // A sender whose title changes every time keeps one name, made from its id.
+  assert.equal(threadName("backup-report", ["Done in 3 minutes"]), "Backup report");
+  assert.equal(threadName("seed-count", ["seed-count"]), "Seed count");
+  assert.equal(threadRows([entry({ job: "weekly-plant-check", title: "Weekly plant check" })], CHATS)[0].title, "Weekly plant check");
 });

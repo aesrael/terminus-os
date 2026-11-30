@@ -256,10 +256,10 @@
       foldersEl.append(a);
     });
     empty.hidden = total > 0;
-    meta.textContent = `${total} files · ${retentionDays}-day retention`;
+    meta.textContent = `${total} files · ${retentionDays ? `${retentionDays}-day retention` : "kept until deleted"}`;
   }
   let repoFiles = [];
-  let retentionDays = 7;
+  let retentionDays = 30;
   // Subpage drill-down state: null = root, "repo", or an artifacts folder
   // name (e.g. "shared"). Same view for both: dirs drill in, files render
   // as cards (folder files keep download/delete; repo stays read-only).

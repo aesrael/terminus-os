@@ -251,12 +251,12 @@ object ChatNotify {
     /** Schedule/system delivery landed in a job chat. Same channel (so the
      *  cog-picked tone plays), tap deep-links into the job thread.
      *  Per-chat ID so concurrent job pings don't overwrite each other. */
-    fun notifyInbox(ctx: Context, job: String, preview: String, chatId: String? = null) {
+    fun notifyInbox(ctx: Context, name: String, preview: String, chatId: String? = null) {
         if (!hasPermission(ctx)) return
         ensureChannel(ctx)
         val text = plainNotice(preview).take(160)
             .ifBlank { "New delivery." }
-        val title = if (job.isBlank()) "Terminus" else "Terminus · $job"
+        val title = if (name.isBlank()) "Terminus" else "Terminus · $name"
         try {
             NotificationManagerCompat.from(ctx)
                 .notify(turnNotifId(chatId), base(ctx, title, text, chatId).build())

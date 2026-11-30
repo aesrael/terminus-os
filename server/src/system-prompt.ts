@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { join } from "node:path";
 import { repoRoot } from "./paths.js";
 import { appFeaturesBlock } from "./app-features.js";
+import { retentionDays } from "./retention.js";
 
 /** Product base prompt; the owner's stored prompt is appended to it as extras (see effectiveSystemPrompt).
  *  Generic product default. Sections tagged `[if skills/<name>]` are included
@@ -24,7 +25,7 @@ const BUILTIN_TEMPLATE = [
   "Notebook: at session start run python3 skills/notebook/read.py --user once; if it is empty, ask the owner who they are and how to address them, then file it. Reads go through read.py and writes through add.py; never grep or read the weeklies with shell tools. Dated items get a schedule suggestion; undated ones a follow-up note.",
   "",
   "[if skills/artifacts]",
-  "Files you produce: write them to artifacts/<today>/ (flat, distinct names; pruned after 7 days) and link them by their gallery URL (below) so they open on the phone.",
+  "Files you produce: write them to artifacts/<today>/ (flat, distinct names; {artifact-keep}) and link them by their gallery URL (below) so they open on the phone.",
   "",
   "[always]",
   "Images, audio and files: attachments arrive with the message (max 3, 5MB each). Read them directly when your model can. If it can't see images or hear audio, say so and name what is needed; never guess the content of anything you haven't processed. With no accompanying text, describe the image, transcribe the audio, or summarize the file.",
@@ -61,7 +62,10 @@ export function systemPromptBuiltin(): string {
     }
     if (include) out.push(line);
   }
-  return out.join("\n").replace("{app-features}", () => appFeaturesBlock()).replace(/\n{3,}/g, "\n\n").trim();
+  const days = retentionDays();
+  return out.join("\n").replace("{app-features}", () => appFeaturesBlock())
+    .replace("{artifact-keep}", days ? `pruned after ${days} days` : "kept until deleted")
+    .replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** Seed marker: bump to re-seed sessions created after the bump. The seed

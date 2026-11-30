@@ -272,7 +272,12 @@ class ChatStore(ctx: Context) {
 
     /** The live model, loading from disk exactly once per process. */
     private fun cache(): MutableList<ChatSession> = synchronized(lock) {
-        val c = Shared.cache ?: readAllFromDisk().toMutableList().also { Shared.cache = it; syncIncognitoIds(it) }
+        val c = Shared.cache ?: readAllFromDisk().toMutableList().also { loaded ->
+            // Schedule threads saved under their slug take their readable name; the next write keeps it.
+            loaded.forEach { s -> readableThreadName(s.id, s.title, s.messages)?.let { s.title = it } }
+            Shared.cache = loaded
+            syncIncognitoIds(loaded)
+        }
         if (c.isNotEmpty()) Shared.seenNonEmpty = true
         c
     }

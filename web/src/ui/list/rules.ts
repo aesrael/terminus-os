@@ -115,6 +115,19 @@ export const targetKey = (t: Target): string => ("chat" in t ? t.chat : t.thread
 
 export interface ThreadRow { thread: string; entries: InboxEntry[]; title: string; updatedAt: number; preview: string; card: CardSpec | null }
 
+/** The slug a delivery is filed under (schedule.py slugify). */
+const jobSlug = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+
+/** A schedule thread's name: the delivery title its id was made from, else the id spelled out
+ *  (ThreadUi.kt threadName). */
+export function threadName(job: string, titles: string[] = []): string {
+  // A title that is only the id again doesn't count.
+  const own = titles.find((t) => t.trim() !== job && jobSlug(t) === job);
+  if (own) return own.trim();
+  const words = job.replace(/[-_]+/g, " ").trim();
+  return words ? words[0].toUpperCase() + words.slice(1) : job;
+}
+
 /** Schedule and alert rows: entries that have no chat to live in, grouped by thread (oldest first inside). */
 export function threadRows(entries: InboxEntry[], chatIds: ReadonlySet<string>): ThreadRow[] {
   const groups = new Map<string, InboxEntry[]>();
@@ -125,7 +138,7 @@ export function threadRows(entries: InboxEntry[], chatIds: ReadonlySet<string>):
   }
   return [...groups].map(([thread, items]) => {
     const last = items.at(-1)!;
-    return { thread, entries: items, title: thread === "alerts" ? "Alerts" : last.job, updatedAt: last.at, preview: previewOf(last.title || last.body), card: parseCard(last.card) };
+    return { thread, entries: items, title: thread === "alerts" ? "Alerts" : threadName(last.job, items.map((e) => e.title).reverse()), updatedAt: last.at, preview: previewOf(last.title || last.body), card: parseCard(last.card) };
   });
 }
 
